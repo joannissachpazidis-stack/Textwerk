@@ -1,5 +1,5 @@
 // Textanalyse für Songtexte – reine Funktionen ohne DOM, laufen im Browser und in Node (Tests).
-// Alles hier ist Heuristik: Silben, Betonung, Reime, Klang, Sinn und Genre-Werte sind Schätzungen.
+// Alles hier ist Heuristik: Silben, Betonung, Reime, Klang, Sinn und Stil-Werte sind Schätzungen.
 
 export const FUNC = {
   de: new Set('der die das den dem des ein eine einen einem einer eines und oder aber doch denn wenn als wie so zu zum zur im in an am auf aus bei mit nach von vor für über unter um bis durch ohne ich du er sie es wir ihr mich dich sich mir dir uns euch mein dein sein meine deine seine ist bin bist sind war hab habe hat hast nicht noch schon nur auch ja da dort hier was wer wo dass ob man mal'.split(' ')),
@@ -451,64 +451,56 @@ export function vibeOf(secs, flat, lang) {
   return { score, level: score < 20 ? 'niedrig' : score < 50 ? 'mittel' : 'hoch', hits, n, con: n ? con / n : 0, abs: n ? abs / n : 0, emo: n ? emo / n : 0, sim };
 }
 
-/* ---------- Genres und Messlatte ---------- */
-export const GENRES = {
-  metalcore: {
-    name: 'Modern Metalcore', short: 'Metalcore', refs: 'Architects, Bad Omens, Spiritbox, Polaris, Annisokay', bars: 2,
-    line: 'Gescreamte Strophen mit Punch, ein cleaner Refrain, der wie eine Befreiung klingt, und ein Breakdown mit einer Zeile, die der Pit zurückschreit.',
-    coach: 'Modern Metalcore. Auf Top-Niveau: persönliche, spezifische Themen (Psyche, Beziehungen, Verlust, Sucht) in direkter Sprache; gescreamte Strophen mit kurzen, perkussiven Wörtern und harten Konsonanten auf den Schlägen; ein cleaner Refrain mit wenigen Silben, offenen Vokalen auf langen Tönen und einer klaren Kernzeile; ein Breakdown mit einer zitierbaren Callout-Zeile (höchstens 6–8 Silben). Typische Schwächen: generische Bilder wie Dämonen, Asche, Abgrund, Ketten; Pathos ohne Situation; Refrains, die nur Gefühle benennen.',
-    dens: { v: [1, 2.5], c: [0.5, 1.4] }, hookMax: 10, rep: 0.15, title: true, rhyme: 'hook',
-    crit: ['dens', 'hook', 'contrast', 'rhyme', 'sing', 'punch', 'callout', 'image', 'show', 'vibe', 'clus'], secs: ['Strophe', 'Pre-Chorus', 'Refrain', 'Bridge', 'Breakdown'],
-    tips: { sparse: 'Für gescreamte Strophen luftig. Mehr Silben auf die Schläge oder kürzere Zeilen.', dense: 'Sehr dicht für Screams. Atempausen einplanen: Füllwörter streichen, Zeilen teilen.' },
-  },
-  hardcore: {
-    name: 'Hardcore', short: 'Hardcore', refs: 'Knocked Loose, Terror, Turnstile, Hatebreed', bars: 2,
-    line: 'Kurz und direkt: Zeilen für einen Atemzug, Gang-Shouts zum Mitbrüllen, Haltung vor Poesie.',
-    coach: 'Hardcore. Auf Top-Niveau: kurze, direkte Sätze, Haltung und Ansage statt Metaphern; Ansprache an ein „du“ oder „wir“; Gang-Shouts mit 2–6 Silben, die ein ganzer Raum mitbrüllen kann; Wiederholung als Waffe; konkrete Wut über konkrete Dinge. Typische Schwächen: zu lange Zeilen, Poesie statt Punch, Floskeln wie „never back down“ oder „stand tall“.',
-    dens: { v: [1, 2.8], c: [0.5, 1.6] }, hookMax: 8, rep: 0.25, title: false, rhyme: 'free',
-    crit: ['dens', 'hook', 'punch', 'callout', 'image', 'show', 'vibe', 'clus'], secs: ['Strophe', 'Refrain', 'Breakdown', 'Bridge'],
-    tips: { sparse: 'Für Hardcore eher erzählt. Kürzere Sätze, die Schläge dichter füllen.', dense: 'Zu viel Text für einen Atemzug. Hardcore lebt von kurzen Ansagen: kürzen.' },
-  },
-  deathcore: {
-    name: 'Deathcore', short: 'Deathcore', refs: 'Lorna Shore, Whitechapel, Shadow of Intent, Thy Art Is Murder', bars: 2,
-    line: 'Brutal und bildstark: körperliche, drastische Bilder statt allgemeiner Finsternis, harte Konsonanten für Lows und Highs, ein Breakdown mit einer vernichtenden Zeile.',
-    coach: 'Deathcore. Auf Top-Niveau: drastische, körperliche und präzise Bilder (Anatomie, Verfall, Kosmos, Horror, Gewalt als Bild für Inneres) statt allgemeiner Finsternis; harte Konsonanten und dunkle Vokale (o, u) für Lows, offene Vokale für Highs; technische Silbenmuster in schnellen Parts; ein Breakdown mit einer einzigen vernichtenden Zeile. Typische Schwächen: Abgrund, Leere, Dunkelheit ohne konkretes Bild; Adjektivketten; erzwungene Reime.',
-    dens: { v: [1, 3.2], c: [0.5, 2] }, hookMax: 12, rep: 0, title: false, rhyme: 'free',
-    crit: ['dens', 'hook', 'punch', 'callout', 'image', 'show', 'vibe', 'clus'], secs: ['Strophe', 'Refrain', 'Bridge', 'Breakdown'],
-    tips: { sparse: 'Für schnelle Parts luftig. Silbenketten in Triolen oder Sechzehnteln geben Druck.', dense: 'Sehr dicht, selbst für Deathcore. Prüf, ob du das live atmen kannst.' },
-  },
-  trap: {
-    name: 'Trap', short: 'Trap', refs: 'Travis Scott, Future, Ufo361, Luciano', bars: 1,
-    line: 'Ein Hook aus wenigen Wörtern, der durch Wiederholung hängen bleibt, Parts mit Flow-Wechseln, Binnenreimen und Details aus deinem echten Leben.',
-    coach: 'Trap. Auf Top-Niveau: ein Hook aus wenigen Wörtern, der durch Wiederholung und Ad-libs hängen bleibt; Parts mit Flow-Wechseln (Triolen, Pausen, Doubletime), Binnenreimen und Details aus dem echten Leben (Orte, Marken, Zahlen, Namen); Selbstbewusstsein mit Witz und Doppeldeutigkeit. Typische Schwächen: Meta-Rap („mein Flow“, „auf dem Beat“), Angeben ohne Details, gleichförmiger Flow, Lebensweisheiten.',
-    dens: { v: [1.5, 3.5], c: [0.8, 2.2] }, hookMax: 10, rep: 0.3, title: true, rhyme: 'trap',
-    crit: ['dens', 'hook', 'contrast', 'rhyme', 'var', 'sing', 'image', 'show', 'vibe', 'clus'], secs: ['Part', 'Hook', 'Bridge', 'Outro'],
-    tips: { sparse: 'Für Trap-Parts luftig. Triolen-Flow oder Doubletime-Passagen einbauen, Pausen bewusst setzen.', dense: 'Sehr dicht. Trap lebt auch von Pausen und Ad-libs zwischen den Zeilen.' },
-  },
+/* ---------- Stile: Genres mischen ---------- */
+// Kein Genre zum Auswählen. Jeder Abschnitt wird am Handwerk seines Stils gemessen,
+// die Stile bündeln die Regeln aus Modern Metalcore, Hardcore, Deathcore, Trap, Rap und Pop.
+export const STYLES = {
   rap: {
-    name: 'Rap', short: 'Rap', refs: 'Kendrick Lamar, Eminem, Kool Savas, Kollegah', bars: 1,
-    line: 'Dichte Parts mit Mehrsilbern und Binnenreimen, Punchlines und eine klare Perspektive. Der Hook ist einfacher als die Parts.',
-    coach: 'Rap. Auf Top-Niveau: hohe Reimdichte mit Mehrsilbern über Wortgrenzen, Binnenreime, Punchlines und Wortspiele; eine klare Perspektive und Szenen mit konkreten Details; Flow-Wechsel innerhalb des Parts; ein Hook, der einfacher ist als die Parts. Typische Schwächen: Reime nur am Zeilenende, Meta-Rap über das Rappen, Lebensweisheiten statt Szenen, vorhersehbare Reimwörter.',
-    dens: { v: [2, 4], c: [1, 2.5] }, hookMax: 12, rep: 0.2, title: false, rhyme: 'rap',
-    crit: ['dens', 'rhyme', 'var', 'vocab', 'hook', 'contrast', 'image', 'show', 'vibe', 'clus'], secs: ['Part', 'Hook', 'Bridge', 'Outro'],
-    tips: { sparse: 'Für Rap-Parts luftig. Mehr Silben pro Takt, Binnenreime und Doubletime-Stellen erhöhen den Druck.', dense: 'Extrem dicht. Stark, wenn du es sauber rappen kannst, sonst Silben streichen.' },
+    name: 'Rap', long: 'Rap-Part', from: 'Rap und Trap', dens: [1.5, 4], hookMax: 12,
+    tips: { sparse: 'Für einen Rap-Part luftig. Mehr Silben pro Takt, Binnenreime und Doubletime-Stellen erhöhen den Druck.', dense: 'Extrem dicht. Stark, wenn du es sauber rappen kannst. Trap lebt auch von Pausen und Ad-libs zwischen den Zeilen.' },
   },
-  pop: {
-    name: 'Pop', short: 'Pop', refs: 'Dua Lipa, Olivia Rodrigo, Taylor Swift, Nina Chuba', bars: 2,
-    line: 'Ein Refrain, den man nach einmal Hören mitsingt: kurz, wiederholt, mit dem Titel drin. Strophen gesprächig und konkret.',
-    coach: 'Pop. Auf Top-Niveau: ein Refrain, den man nach einmal Hören mitsingt (kurz, wiederholt, Titel drin, offene Vokale auf langen Tönen); Strophen gesprächig, konkret und überraschend im Detail (ein Ort, ein wörtlicher Satz, eine Uhrzeit); ein Pre-Chorus, der Spannung aufbaut; eine Wendung in der Bridge. Typische Schwächen: Klischee-Reime, Gefühlswörter statt Szenen, zu viele Silben im Refrain, Sprüche wie aus dem Kalender.',
-    dens: { v: [0.8, 2], c: [0.5, 1.5] }, hookMax: 9, rep: 0.25, title: true, rhyme: 'hook',
-    crit: ['dens', 'hook', 'contrast', 'rhyme', 'sing', 'image', 'show', 'vibe', 'clus'], secs: ['Strophe', 'Pre-Chorus', 'Refrain', 'Post-Chorus', 'Bridge'],
-    tips: { sparse: 'Sehr luftig. Gut für lange Töne, aber Strophen dürfen mehr erzählen.', dense: 'Zu dicht zum Mitsingen. Zeilen kürzen, Raum für die Melodie lassen.' },
+  sung: {
+    name: 'Gesang', long: 'gesungen', from: 'Pop und Clean-Refrains', dens: [0.5, 2.2], hookMax: 10, // lange Töne im Refrain
+    tips: { sparse: 'Sehr luftig. Gut für lange Töne, aber Strophen dürfen mehr erzählen.', dense: 'Zu dicht zum Singen. Zeilen kürzen, Raum für die Melodie lassen.' },
   },
-  '': {
-    name: 'Ohne Genre', short: 'allgemein', refs: '', bars: 2, line: 'Allgemeine Kriterien: Hook, Kontrast, Bildsprache, KI-Vibe und Stolperstellen. Wähl ein Genre für die passende Messlatte.',
-    coach: '', dens: null, hookMax: 10, rep: 0.2, title: true, rhyme: 'hook', crit: ['hook', 'contrast', 'rhyme', 'image', 'show', 'vibe', 'clus'], secs: ['Strophe', 'Pre-Chorus', 'Refrain', 'Bridge'],
-    tips: { sparse: '', dense: '' },
+  shout: {
+    name: 'Shout', long: 'Shout oder Scream', from: 'Metalcore, Hardcore und Deathcore', dens: [0.4, 3], hookMax: 8, // Breakdowns dürfen leer sein
+    tips: { sparse: 'Für Screams luftig. Mehr Silben auf die Schläge oder kürzere Zeilen.', dense: 'Sehr dicht für Screams. Atempausen einplanen: Füllwörter streichen, Zeilen teilen.' },
   },
 };
-export const GENRE_IDS = ['metalcore', 'hardcore', 'deathcore', 'trap', 'rap', 'pop'];
-// Schwellen, kalibriert an Beispieltexten in tests/text.test.mjs
+export const STYLE_IDS = ['rap', 'sung', 'shout'];
+export const REFS = 'Architects, Bad Omens, Spiritbox, Knocked Loose, Turnstile, Lorna Shore, Travis Scott, Ufo361, Kendrick Lamar, Kool Savas, Olivia Rodrigo, Nina Chuba';
+export const SECTIONS = ['Strophe', 'Part', 'Pre-Chorus', 'Refrain', 'Hook', 'Post-Chorus', 'Bridge', 'Breakdown', 'Intro', 'Outro'];
+/** Maßstab für den Coach: alle sechs Genres, nach Stil sortiert. */
+export const SCENE = 'Der Songwriter schreibt zwischen Modern Metalcore, Hardcore, Deathcore, Trap, Rap und Pop und mischt diese Genres bewusst. Miss jeden Abschnitt am Handwerk seines Stils (steht im Kontext bei jedem Abschnitt) und am Niveau veröffentlichter Songs.\n'
+  + '- Rap-Parts (Rap, Trap): hohe Reimdichte mit Mehrsilbern über Wortgrenzen, Binnenreime, Punchlines und Doppeldeutigkeit, Flow-Wechsel (Triolen, Pausen, Doubletime), Szenen mit Details aus dem echten Leben (Orte, Marken, Zahlen, Namen). Keine Meta-Raps über Flow und Beat, keine Lebensweisheiten.\n'
+  + '- Gesungene Teile (Pop, Clean-Refrains im Metalcore): ein Refrain, den man nach einmal Hören mitsingt, kurz, wiederholt, Titel drin, offene Vokale auf langen Tönen, ein konkretes Bild statt eines Gefühlsworts. Ein Pre-Chorus baut Spannung auf. Strophen gesprächig und überraschend im Detail.\n'
+  + '- Shouts und Screams (Metalcore, Hardcore, Deathcore): kurze, perkussive Wörter mit harten Konsonanten auf den Schlägen, Haltung und Ansage statt Poesie, Gang-Shouts mit 2–6 Silben, eine zitierbare Breakdown-Zeile. Im Deathcore drastische, körperliche Bilder statt allgemeiner Finsternis.\n'
+  + '- Die Wechsel zwischen den Stilen sind eine Stärke: Nutz den Kontrast, etwa vom dichten Rap-Part in einen offenen Refrain oder vom Refrain in einen Breakdown.\n'
+  + '- Typische Schwächen in allen Stilen: Dämonen, Asche, Abgrund, Ketten, „never back down“, Herz/Schmerz-Reime, Gefühle benennen statt zeigen.';
+
+// Stil aus dem Abschnittsnamen, z. B. [Strophe 2 Rap], [Part 1], [Bridge Scream], [Refrain clean]
+const STYLE_KW = [[/\b(rap|part|trap)\b|doubletime/i, 'rap'], [/scream|shout|gang|growl|callout|ansage/i, 'shout'], [/clean|gesungen|\bsing|melod|gesang/i, 'sung']];
+
+/**
+ * Stil eines Abschnitts: {id, how, why}. how: 'du' (von Hand gesetzt), 'name' (aus der Überschrift), 'typ' (aus dem Abschnittstyp), 'auto' (aus dem Text).
+ * Automatisch: dichte Reime oder schneller Flow (ab 4 Silben pro Sekunde) → Rap; kurze, harte Zeilen → Shout; sonst Gesang.
+ */
+export function styleOf(sec, o = {}) {
+  const lang = o.lang || 'de', bpm = +o.bpm || 0, beats = o.beats || 8, man = o.styles && o.styles[sec.name];
+  if (STYLES[man]) return { id: man, how: 'du', why: 'von dir gesetzt' };
+  for (const [re, id] of STYLE_KW) if (re.test(sec.name)) return { id, how: 'name', why: 'aus der Überschrift' };
+  if (sec.type === 'Breakdown') return { id: 'shout', how: 'typ', why: 'Breakdown' };
+  if (/Refrain|Pre-Chorus|Post-Chorus/.test(sec.type)) return { id: 'sung', how: 'typ', why: 'Refrain-Teil' };
+  const L = sec.lines; if (!L.length) return { id: 'sung', how: 'auto', why: '' };
+  const avg = L.reduce((s, l) => s + l.syl, 0) / L.length, sps = bpm ? avg / ((beats * 60) / bpm) : 0, rd = rhymeDensity(L, lang).d;
+  // Kalibriert: Rap-Parts 0,7 bis 0,8 Reimdichte, gut gereimte gesungene Strophen bis etwa 0,56, Pop 0,1 bis 0,4
+  if (rd >= 0.65 || (rd >= 0.5 && sps >= 3.5)) return { id: 'rap', how: 'auto', why: 'dichte Reime' };
+  if (sps >= 4) return { id: 'rap', how: 'auto', why: 'schneller Flow' };
+  if (avg <= 7 && L.length >= 2 && punchOf(L, lang).plos >= 0.45) return { id: 'shout', how: 'auto', why: 'kurze, harte Zeilen' };
+  return { id: 'sung', how: 'auto', why: 'erzählt, Platz für Melodie' };
+}
+
 export const LIMITS = { rdRap: 0.55, rdTrap: 0.4, multiRap: 2, multiTrap: 1, plosOk: 0.42, plosMid: 0.3 };
 
 /** Refrain-Kennzahlen: Zeilen, Silben, Wiederholung, Titel, offene Zeilenenden, Reim, Anzahl im Song. */
@@ -525,123 +517,134 @@ export function hookOf(A, title, lang) {
 }
 
 const d1 = n => (Math.round(n * 10) / 10).toLocaleString('de-DE'), d2 = n => (Math.round(n * 100) / 100).toLocaleString('de-DE'), pc = n => Math.round(n * 100) + ' %';
+const RANK = { ok: 0, mid: 1, bad: 2 };
 
 /**
- * Messlatte: Kriterien, an denen sich ein Text im gewählten Genre messen lassen muss.
- * Jedes Kriterium: {id, name, st: ok|mid|bad|na, val, why, tip, meter?: {min,max,lo,hi,v}, lines: [Zeilenindex]}.
+ * Messlatte für gemischte Genres. Jeder Abschnitt bekommt einen Stil (styleOf), jedes Kriterium gilt dort, wo es hingehört:
+ * Reimtechnik und Flow-Wechsel in Rap-Parts, Sangbarkeit im gesungenen Refrain, Punch und Callout in Shouts.
+ * Kriterium: {id, name, scope, st: ok|mid|bad|na, val, why, tip, meter?: {min,max,lo,hi,v}, lines: [Zeilenindex]}.
+ * o: {lang, bpm, title, styles: {Abschnittsname: 'rap'|'sung'|'shout'}}
  */
-export function genreCheck(A, gid, o = {}) {
-  const G = GENRES[gid] || GENRES[''], lang = o.lang || 'de', bpm = +o.bpm || 0, out = [];
+export function songCheck(A, o = {}) {
+  const lang = o.lang || 'de', bpm = +o.bpm || 0, out = [];
   const live = A.secs.filter(s => !s.repeat && s.lines.length && !INSTR.has(s.type));
-  const verse = live.filter(s => s.type === 'Strophe' || /^Teil/.test(s.type)).flatMap(s => s.lines), all = live.flatMap(s => s.lines);
-  const V = verse.length ? verse : all, H = hookOf(A, o.title, lang), avg = L => (L.length ? L.reduce((s, l) => s + l.syl, 0) / L.length : 0);
-  const add = (id, name, st, val, x = {}) => out.push({ id, name, st, val, why: '', tip: '', lines: [], ...x });
-  const ids = L => L.map(l => l.i);
-  if (!all.length) return { G, crit: [], ok: 0, total: 0, hook: H };
-  for (const id of G.crit) {
-    if (id === 'dens') {
-      const why = `Silben pro Schlag in den Strophen. Im ${G.short} liegen sie meist bei ${d1(G.dens.v[0])} bis ${d1(G.dens.v[1])}.`;
-      if (!bpm) { add(id, 'Flow-Dichte', 'na', 'Tempo fehlt', { why, tip: 'Trag das Tempo ein oder tippe es, dann misst Textwerk die Dichte. Bei Half-Time-Beats das gezählte Tempo nehmen, z. B. 140 statt 70.' }); continue; }
-      const d = avg(V) / A.beats, [lo, hi] = G.dens.v;
-      add(id, 'Flow-Dichte', d >= lo && d <= hi ? 'ok' : d >= lo * 0.8 && d <= hi * 1.2 ? 'mid' : 'bad', `${d1(d)} Silben pro Schlag`, {
-        why, meter: { min: 0, max: 4.5, lo, hi, v: d }, tip: d < lo ? G.tips.sparse : d > hi ? G.tips.dense : 'Im typischen Bereich. Einzelne Zeilen bewusst dichter oder luftiger setzen bringt Abwechslung.',
-        lines: ids(V.filter(l => (d > hi ? l.syl / A.beats > hi : d < lo ? l.syl / A.beats < lo : false))),
-      });
-    } else if (id === 'hook') {
-      if (!H) { add(id, 'Hook', gid === 'deathcore' ? 'mid' : 'bad', 'kein Refrain markiert', { why: 'Der Teil, den man nach dem Hören noch im Kopf hat.', tip: 'Markier einen Abschnitt als [Refrain] oder [Hook]. Wiederholst du ihn, reicht ein leerer [Refrain] an der Stelle.' }); continue; }
-      const sub = [];
-      if (H.avg > G.hookMax) sub.push(`Die Zeilen haben Ø ${d1(H.avg)} Silben, im ${G.short} eher bis ${G.hookMax}.`);
-      if (G.rep && H.rep < G.rep) sub.push(`Wenig Wiederholung: ${pc(H.rep)} der Wörter kehren im Refrain wieder.`);
-      if (G.title && H.hasTitle === false) sub.push('Der Titel kommt im Refrain nicht vor.');
-      if (H.times < 2) sub.push('Der Refrain steht nur einmal im Song.');
-      add(id, 'Hook', sub.length === 0 ? 'ok' : sub.length === 1 ? 'mid' : 'bad', `${H.n} Zeilen, Ø ${d1(H.avg)} Silben, ${H.times}× im Song`, {
-        why: 'Der Teil, den man nach einmal Hören mitsingt: kurz, wiederholt, mit Titel.', tip: sub.join(' ') || 'Stark. Letzte Probe: Kannst du ihn nach dem ersten Hören auswendig?', lines: ids(H.sec.lines),
-      });
-    } else if (id === 'contrast') {
-      if (!H || !verse.length) { add(id, 'Kontrast', 'na', 'Strophe und Refrain nötig', { why: 'Vergleicht Strophe und Refrain.' }); continue; }
-      const vs = avg(verse), r = H.avg / (vs || 1);
-      add(id, 'Kontrast', r <= 0.9 ? 'ok' : r <= 1.05 ? 'mid' : 'bad', `Refrain ${d1(H.avg)}, Strophe ${d1(vs)} Silben`, {
-        why: 'Ein Refrain mit weniger Silben als die Strophe wirkt größer: Platz für lange Töne, Wiederholung, Druck.', meter: { min: 0.3, max: 1.5, lo: 0.3, hi: 0.9, v: r },
-        tip: r > 0.9 ? 'Refrainzeilen kürzen oder die Strophen dichter erzählen.' : 'Der Refrain atmet mehr als die Strophe. Gut so.',
-      });
-    } else if (id === 'rhyme') {
-      if (G.rhyme === 'rap' || G.rhyme === 'trap') {
-        const rap = G.rhyme === 'rap', okD = rap ? LIMITS.rdRap : LIMITS.rdTrap, okM = rap ? LIMITS.multiRap : LIMITS.multiTrap;
-        const d = A.rd.d, m8 = (8 * A.rd.multi.length) / (all.length || 1);
-        add(id, 'Reimtechnik', d >= okD && m8 >= okM ? 'ok' : d >= okD * 0.75 || m8 >= okM / 2 ? 'mid' : 'bad', `Reimdichte ${d2(d)}, ${A.rd.multi.length} Mehrsilber`, {
-          why: 'Reimdichte: wie viele Vokale im Schnitt am Wortende auf etwas kurz davor reimen, auch über Wortgrenzen. Mehrsilber: mindestens zwei gleiche volle Vokale am Stück.',
-          meter: { min: 0, max: 1.4, lo: okD, hi: 1.4, v: d },
-          tip: d >= okD && m8 >= okM ? `Dicht gereimt. Stärkster Mehrsilber: „${A.rd.multi.slice().sort((a, b) => b.n - a.n)[0].w}“ auf „${A.rd.multi.slice().sort((a, b) => b.n - a.n)[0].to}“.` : `Für ${G.short} auf Top-Niveau brauchst du mehr Reime im Inneren der Zeilen und Mehrsilber (Ziel: etwa ${okM} pro 8 Zeilen). Nimm das letzte Wort einer Zeile und such Wortpaare mit denselben zwei Vokalen.`,
-          lines: [...new Set(A.rd.multi.map(m => m.i))],
-        });
-      } else {
-        if (!H) { add(id, 'Reim im Refrain', 'na', 'kein Refrain', { why: 'Prüft, ob der Refrain reimt.' }); continue; }
-        add(id, 'Reim im Refrain', H.rhy >= 0.5 ? 'ok' : H.rhy >= 0.25 ? 'mid' : 'bad', `${pc(H.rhy)} der Refrainzeilen reimen`, {
-          why: 'Ein Reim kündigt das nächste Wort an: Das macht Mitsingen leicht. In Strophen ist Reim Kür, im Refrain fast Pflicht.', meter: { min: 0, max: 1, lo: 0.5, hi: 1, v: H.rhy },
-          tip: H.rhy >= 0.5 ? 'Passt. Unreine Reime sind oft frischer als reine.' : 'Lass mindestens zwei Refrainzeilen reimen, gern unrein (Assonanz).', lines: ids(H.sec.lines.filter(l => l.kind === 'n')),
-        });
-      }
-    } else if (id === 'var') {
-      if (V.length < 4) { add(id, 'Flow-Wechsel', 'na', 'zu wenig Zeilen', { why: 'Vergleicht die Zeilenlängen in den Parts.' }); continue; }
-      const m = avg(V), cv = Math.sqrt(V.reduce((s, l) => s + (l.syl - m) ** 2, 0) / V.length) / (m || 1);
-      add(id, 'Flow-Wechsel', cv >= 0.12 && cv <= 0.45 ? 'ok' : cv >= 0.07 ? 'mid' : 'bad', `Zeilenlänge schwankt um ${pc(cv)}`, {
-        why: 'Gleich lange Zeilen ohne Wechsel klingen nach Schema F, und genau so klingen generierte Parts. Starke Parts wechseln Tempo und setzen Pausen.', meter: { min: 0, max: 0.6, lo: 0.12, hi: 0.45, v: cv },
+  const secs = live.map(sec => ({ sec, ...styleOf(sec, { lang, bpm, beats: A.beats, styles: o.styles }) }));
+  const of = id => secs.filter(x => x.id === id), lines = X => X.flatMap(x => x.sec.lines);
+  const all = lines(secs), verse = live.filter(s => s.type === 'Strophe' || /^Teil/.test(s.type)).flatMap(s => s.lines);
+  const H = hookOf(A, o.title, lang), hs = H && secs.find(x => x.sec === H.sec), rapX = of('rap'), rapL = lines(rapX), shoutL = lines(of('shout'));
+  const avg = L => (L.length ? L.reduce((s, l) => s + l.syl, 0) / L.length : 0), ids = L => L.map(l => l.i);
+  const add = (id, name, st, val, x = {}) => out.push({ id, name, scope: '', st, val, why: '', tip: '', lines: [], ...x });
+  if (!all.length) return { crit: [], ok: 0, total: 0, hook: H, secs };
+
+  // Flow-Dichte: jeder Abschnitt im Bereich seines Stils
+  const dWhy = 'Silben pro Schlag, gemessen am Stil jedes Abschnitts: Rap-Parts etwa 1,5 bis 4, Gesang 0,5 bis 2,2, Shouts 0,4 bis 3 (ein Breakdown darf fast leer sein).';
+  if (!bpm) add('dens', 'Flow-Dichte', 'na', 'Tempo fehlt', { why: dWhy, tip: 'Trag das Tempo ein oder tippe es, dann misst Textwerk die Dichte. Bei Half-Time-Beats das gezählte Tempo nehmen, z. B. 140 statt 70.' });
+  else {
+    const rows = secs.map(x => {
+      const d = avg(x.sec.lines) / A.beats, [lo, hi] = STYLES[x.id].dens;
+      return { ...x, d, lo, hi, st: d >= lo && d <= hi ? 'ok' : d >= lo * 0.8 && d <= hi * 1.2 ? 'mid' : 'bad' };
+    });
+    const off = rows.filter(r => r.st !== 'ok'), w = rows.reduce((a, b) => (RANK[b.st] > RANK[a.st] ? b : a));
+    add('dens', 'Flow-Dichte', w.st, off.length === 1 ? `${off[0].sec.name}: ${d1(off[0].d)} pro Schlag` : off.length ? `${off.length} Abschnitte außerhalb` : `alle ${rows.length} Abschnitte im Bereich`, {
+      why: dWhy, meter: { min: 0, max: 4.5, lo: w.lo, hi: w.hi, v: w.d },
+      tip: off.length ? off.map(r => `${r.sec.name} (${STYLES[r.id].name}): ${d1(r.d)} Silben pro Schlag. ${r.d < r.lo ? STYLES[r.id].tips.sparse : STYLES[r.id].tips.dense}`).join(' ') : 'Jeder Abschnitt liegt im Bereich seines Stils. Einzelne Zeilen bewusst dichter oder luftiger setzen bringt Abwechslung.',
+      lines: ids(off.flatMap(r => r.sec.lines.filter(l => (r.d > r.hi ? l.syl / A.beats > r.hi : l.syl / A.beats < r.lo)))),
+    });
+  }
+
+  // Hook: Pop- und Trap-Logik, Länge je nach Stil des Refrains
+  if (!H) add('hook', 'Hook', 'mid', 'kein Refrain markiert', { why: 'Der Teil, den man nach dem Hören noch im Kopf hat.', tip: 'Im Hardcore und Deathcore geht es auch ohne. Sonst markier den Teil, der hängen bleiben soll, als [Refrain] oder [Hook]. Wiederholst du ihn, reicht ein leerer [Refrain] an der Stelle.' });
+  else {
+    const S = STYLES[hs.id], sub = [];
+    if (H.avg > S.hookMax) sub.push(`Die Zeilen haben Ø ${d1(H.avg)} Silben, für einen ${hs.id === 'sung' ? 'gesungenen' : hs.id === 'rap' ? 'gerappten' : 'geschrienen'} Refrain eher bis ${S.hookMax}.`);
+    if (H.rep < 0.2) sub.push(`Wenig Wiederholung: ${pc(H.rep)} der Wörter kehren im Refrain wieder.`);
+    if (H.hasTitle === false) sub.push('Der Titel kommt im Refrain nicht vor.');
+    if (H.times < 2) sub.push('Der Refrain steht nur einmal im Song.');
+    add('hook', 'Hook', sub.length === 0 ? 'ok' : sub.length === 1 ? 'mid' : 'bad', `${H.n} Zeilen, Ø ${d1(H.avg)} Silben, ${H.times}× im Song`, {
+      why: 'Der Teil, den man nach einmal Hören mitsingt oder mitschreit: kurz, wiederholt, mit Titel.', tip: sub.join(' ') || 'Stark. Letzte Probe: Kannst du ihn nach dem ersten Hören auswendig?', lines: ids(H.sec.lines),
+    });
+  }
+  if (H && verse.length) {
+    const vs = avg(verse), r = H.avg / (vs || 1);
+    add('contrast', 'Kontrast', r <= 0.9 ? 'ok' : r <= 1.05 ? 'mid' : 'bad', `Refrain ${d1(H.avg)}, Strophe ${d1(vs)} Silben`, {
+      why: 'Ein Refrain mit weniger Silben als die Strophe wirkt größer: Platz für lange Töne, Wiederholung, Druck. Beim Wechsel vom Rap-Part in den Refrain zählt das doppelt.', meter: { min: 0.3, max: 1.5, lo: 0.3, hi: 0.9, v: r },
+      tip: r > 0.9 ? 'Refrainzeilen kürzen oder die Strophen dichter erzählen.' : 'Der Refrain atmet mehr als die Strophe. Gut so.',
+    });
+  }
+  if (H && hs.id === 'sung') {
+    add('rhyme', 'Reim im Refrain', H.rhy >= 0.5 ? 'ok' : H.rhy >= 0.25 ? 'mid' : 'bad', `${pc(H.rhy)} der Refrainzeilen reimen`, {
+      scope: 'Gesang', why: 'Ein Reim kündigt das nächste Wort an: Das macht Mitsingen leicht. In Strophen ist Reim Kür, im gesungenen Refrain fast Pflicht.', meter: { min: 0, max: 1, lo: 0.5, hi: 1, v: H.rhy },
+      tip: H.rhy >= 0.5 ? 'Passt. Unreine Reime sind oft frischer als reine.' : 'Lass mindestens zwei Refrainzeilen reimen, gern unrein (Assonanz).', lines: ids(H.sec.lines.filter(l => l.kind === 'n')),
+    });
+    add('sing', 'Sangbarkeit', H.open >= 0.5 ? 'ok' : H.open >= 0.25 ? 'mid' : 'bad', `${pc(H.open)} der Refrainzeilen enden offen`, {
+      scope: 'Gesang', why: 'Lange Töne am Zeilenende klingen auf offenen Vokalen (a, o, au, ei) frei und laut. Auf i, ü, u wird es eng.', meter: { min: 0, max: 1, lo: 0.5, hi: 1, v: H.open },
+      tip: H.open >= 0.5 ? 'Gut singbar.' : 'Tausch an den Zeilenenden im Refrain Wörter mit i, ü, u gegen Wörter mit a, o, au, ei.', lines: ids(H.sec.lines.filter(l => !(l.kl.end && l.kl.end.cls === 'o'))),
+    });
+  }
+
+  // Rap-Parts: Reimtechnik, Flow-Wechsel, Wortschatz
+  if (rapL.length) {
+    let rs = 0, rn = 0; const multi = [];
+    rapX.forEach(x => { const r = rhymeDensity(x.sec.lines, lang); rs += r.d * r.n; rn += r.n; multi.push(...r.multi); });
+    const d = rn ? rs / rn : 0, m8 = (8 * multi.length) / rapL.length, best = multi.slice().sort((a, b) => b.n - a.n)[0];
+    add('tech', 'Reimtechnik', d >= LIMITS.rdRap && m8 >= LIMITS.multiRap ? 'ok' : d >= LIMITS.rdTrap || m8 >= LIMITS.multiTrap ? 'mid' : 'bad', `Reimdichte ${d2(d)}, ${multi.length} Mehrsilber`, {
+      scope: 'Rap', why: 'Reimdichte: wie viele Vokale im Schnitt am Wortende auf etwas kurz davor reimen, auch über Wortgrenzen. Mehrsilber: mindestens zwei gleiche volle Vokale am Stück. Trap kommt mit weniger aus, Rap auf Top-Niveau nicht.',
+      meter: { min: 0, max: 1.4, lo: LIMITS.rdRap, hi: 1.4, v: d },
+      tip: d >= LIMITS.rdRap && m8 >= LIMITS.multiRap ? `Dicht gereimt. Stärkster Mehrsilber: „${best.w}“ auf „${best.to}“.` : `Für einen Trap-Part reicht eine Reimdichte ab ${d2(LIMITS.rdTrap)}, für Rap auf Top-Niveau eher ab ${d2(LIMITS.rdRap)} und etwa ${LIMITS.multiRap} Mehrsilber pro 8 Zeilen. Nimm das letzte Wort einer Zeile und such Wortpaare mit denselben zwei Vokalen.`,
+      lines: [...new Set(multi.map(m => m.i))],
+    });
+    if (rapL.length >= 4) {
+      const m = avg(rapL), cv = Math.sqrt(rapL.reduce((s, l) => s + (l.syl - m) ** 2, 0) / rapL.length) / (m || 1);
+      add('var', 'Flow-Wechsel', cv >= 0.12 && cv <= 0.45 ? 'ok' : cv >= 0.07 ? 'mid' : 'bad', `Zeilenlänge schwankt um ${pc(cv)}`, {
+        scope: 'Rap', why: 'Gleich lange Zeilen ohne Wechsel klingen nach Schema F, und genau so klingen generierte Parts. Starke Parts wechseln Tempo und setzen Pausen.', meter: { min: 0, max: 0.6, lo: 0.12, hi: 0.45, v: cv },
         tip: cv < 0.12 ? 'Bau Wechsel ein: eine Zeile doppelt so dicht, eine fast leer, eine Pause vor der Punchline.' : cv > 0.45 ? 'Sehr unruhig. Prüf, ob die Wechsel gewollt sind.' : 'Gute Abwechslung.',
       });
-    } else if (id === 'vocab') {
-      const toks = verse.flatMap(l => l.words.map(x => norm(x.w))).filter(w => !FUNC[lang].has(w) && w.length > 1);
-      if (toks.length < 20) { add(id, 'Wortschatz', 'na', 'zu wenig Text', { why: 'Anteil verschiedener Inhaltswörter in den Parts.' }); continue; }
+    }
+    const toks = rapL.flatMap(l => l.words.map(x => norm(x.w))).filter(w => !FUNC[lang].has(w) && w.length > 1);
+    if (toks.length >= 20) {
       const r = new Set(toks).size / toks.length;
-      add(id, 'Wortschatz', r >= 0.75 ? 'ok' : r >= 0.6 ? 'mid' : 'bad', `${pc(r)} verschiedene Wörter`, { why: 'Ein großer, eigener Wortschatz in den Parts ist im Rap ein Qualitätsmerkmal.', meter: { min: 0.3, max: 1, lo: 0.75, hi: 1, v: r }, tip: r >= 0.75 ? 'Abwechslungsreich.' : 'Viele Wörter wiederholen sich. Such für Wiederholungen Synonyme aus deiner Welt, Slang, Namen.' });
-    } else if (id === 'sing') {
-      if (!H) { add(id, 'Sangbarkeit', 'na', 'kein Refrain', { why: 'Offene Vokale am Ende der Refrainzeilen.' }); continue; }
-      add(id, 'Sangbarkeit', H.open >= 0.5 ? 'ok' : H.open >= 0.25 ? 'mid' : 'bad', `${pc(H.open)} der Refrainzeilen enden offen`, {
-        why: 'Lange Töne am Zeilenende klingen auf offenen Vokalen (a, o, au, ei) frei und laut. Auf i, ü, u wird es eng.', meter: { min: 0, max: 1, lo: 0.5, hi: 1, v: H.open },
-        tip: H.open >= 0.5 ? 'Gut singbar.' : 'Tausch an den Zeilenenden im Refrain Wörter mit i, ü, u gegen Wörter mit a, o, au, ei.', lines: ids(H.sec.lines.filter(l => !(l.kl.end && l.kl.end.cls === 'o'))),
-      });
-    } else if (id === 'punch') {
-      const L = [...V, ...live.filter(s => s.type === 'Breakdown').flatMap(s => s.lines)], P = punchOf(L, lang);
-      if (P.n < 10) { add(id, 'Punch', 'na', 'zu wenig Text', { why: 'Harte Anlaute auf betonten Silben.' }); continue; }
-      add(id, 'Punch', P.plos >= LIMITS.plosOk ? 'ok' : P.plos >= LIMITS.plosMid ? 'mid' : 'bad', `${pc(P.plos)} harte Anlaute`, {
-        why: 'Plosive (p, t, k, b, d, g) am Anfang betonter Silben geben Screams und Shouts Druck. Kurze Wörter landen auf dem Schlag.', meter: { min: 0, max: 0.8, lo: LIMITS.plosOk, hi: 0.8, v: P.plos },
-        tip: P.plos >= LIMITS.plosOk ? `Hart genug. ${pc(P.mono)} der betonten Wörter sind einsilbig.` : lang === 'en' ? 'Weiche Wörter auf den Schlägen gegen harte tauschen: „fall“ → „break“, „lose“ → „bleed“, „soul“ → „gut“.' : 'Weiche Wörter auf den Schlägen gegen harte tauschen: „fallen“ → „brechen“, „Leere“ → „Dreck“, „Seele“ → „Kopf“.',
-      });
-    } else if (id === 'callout') {
-      const bd = live.filter(s => s.type === 'Breakdown').flatMap(s => s.lines);
-      const why = gid === 'hardcore' ? 'Der Moment, in dem der Raum mitschreit: Gang-Shout oder Breakdown-Ansage.' : 'Der Breakdown braucht eine kurze, zitierbare Zeile. Oft ist es das, was vom Song hängen bleibt.';
-      if (bd.length) { const a = avg(bd); add(id, 'Breakdown-Zeile', a <= 8 ? 'ok' : 'mid', `Breakdown, Ø ${d1(a)} Silben`, { why, tip: a <= 8 ? 'Kurz genug zum Zurückschreien.' : 'Für einen Breakdown lang. Eine Zeile mit höchstens 6 bis 8 Silben trifft härter.', lines: ids(bd) }); continue; }
-      const cand = all.filter(l => l.syl <= 7 && punchOf([l], lang).plos >= 0.5);
-      add(id, 'Breakdown-Zeile', cand.length ? 'mid' : 'bad', cand.length ? `kein Breakdown, ${cand.length} mögliche Zeile${cand.length > 1 ? 'n' : ''}` : 'kein Breakdown', {
-        why, tip: cand.length ? `„${cand[0].text}“ könnte die Callout-Zeile sein. Markier den Abschnitt als [Breakdown].` : 'Schreib eine Zeile mit höchstens 6 Silben, die ein Raum zurückschreien kann, und markier sie als [Breakdown].', lines: ids(cand),
-      });
-    } else if (id === 'image') {
-      const c = A.vibe.con, ab = A.vibe.abs;
-      add(id, 'Bildsprache', c >= 0.4 && ab <= 0.5 ? 'ok' : c >= 0.2 ? 'mid' : 'bad', `${pc(c)} der Zeilen mit konkretem Detail`, {
-        why: 'Songs, die hängen bleiben, haben Dinge, Orte, Zahlen und Namen. Abstrakte Wörter wie Liebe, Schmerz oder Freiheit erzählen nichts, was nur dir gehört.', meter: { min: 0, max: 1, lo: 0.4, hi: 1, v: c },
-        tip: c >= 0.4 && ab <= 0.5 ? 'Konkret genug.' : ab > 0.5 ? `${d1(ab)} abstrakte Wörter pro Zeile. Ersetz in jeder zweiten Zeile ein Abstraktum durch einen Gegenstand.` : 'Mehr Dinge, die man anfassen kann: ein Gegenstand pro Strophe, eine Uhrzeit, ein Ort.',
-        lines: ids(all.filter(l => !l.lx.f.con)).slice(0, 12),
-      });
-    } else if (id === 'show') {
-      const e8 = A.vibe.emo * 8;
-      add(id, 'Zeigen statt sagen', e8 <= 1 ? 'ok' : e8 <= 2 ? 'mid' : 'bad', `${d1(e8)} Gefühlswörter pro 8 Zeilen`, {
-        why: '„Traurig“, „einsam“, „leer“ sagen dem Hörer, was er fühlen soll. Starke Texte zeigen die Situation, das Gefühl entsteht beim Hören.', meter: { min: 0, max: 4, lo: 0, hi: 1, v: e8 },
-        tip: e8 <= 1 ? 'Du zeigst mehr, als du benennst.' : 'Nimm jedes Gefühlswort und frag: Was tust du in dem Moment, was liegt vor dir? Schreib das statt des Wortes.', lines: ids(all.filter(l => l.lx.f.emo)),
-      });
-    } else if (id === 'vibe') {
-      const v = A.vibe;
-      add(id, 'KI-Vibe', v.level === 'niedrig' ? 'ok' : v.level === 'mittel' ? 'mid' : 'bad', `${v.score} von 100, ${v.level}`, {
-        why: 'Floskeln, KI-Lieblingswörter, Klischee-Reime und Abstraktes, das handelt. Einzelne Treffer sind okay, die Häufung klingt generiert.', meter: { min: 0, max: 100, lo: 0, hi: 20, v: v.score },
-        tip: v.level === 'niedrig' ? 'Klingt nach dir, nicht nach Baukasten.' : 'Geh die Treffer unten durch. Jede Frage dort holt ein Detail heraus, das nur du kennst.', lines: [...new Set(v.hits.filter(h => h.i != null).map(h => h.i))],
-      });
-    } else if (id === 'clus') {
-      const lim = gid === 'rap' || gid === 'trap' ? 1 : 1.5, c8 = (8 * A.stats.clus) / all.length;
-      add(id, 'Stolperstellen', c8 <= lim ? 'ok' : c8 <= lim * 2 ? 'mid' : 'bad', `${A.stats.clus} Konsonantenhäufung${A.stats.clus === 1 ? '' : 'en'}`, {
-        why: 'Viele Konsonanten am Stück bremsen beim Singen und Rappen.', tip: c8 <= lim ? 'Läuft flüssig.' : 'Im Flow-Bereich unter „Klang“ sind die Stellen markiert. Ein Wort tauschen reicht oft.', lines: ids(all.filter(l => l.kl.clus.length)),
-      });
+      add('vocab', 'Wortschatz', r >= 0.75 ? 'ok' : r >= 0.6 ? 'mid' : 'bad', `${pc(r)} verschiedene Wörter`, { scope: 'Rap', why: 'Ein großer, eigener Wortschatz in den Parts ist im Rap ein Qualitätsmerkmal.', meter: { min: 0.3, max: 1, lo: 0.75, hi: 1, v: r }, tip: r >= 0.75 ? 'Abwechslungsreich.' : 'Viele Wörter wiederholen sich. Such für Wiederholungen Synonyme aus deiner Welt, Slang, Namen.' });
     }
   }
-  const rated = out.filter(c => c.st !== 'na');
-  return { G, crit: out, ok: rated.filter(c => c.st === 'ok').length, total: rated.length, hook: H };
+
+  // Shouts: Punch und Callout
+  if (shoutL.length) {
+    const P = punchOf(shoutL, lang);
+    if (P.n >= 6) add('punch', 'Punch', P.plos >= LIMITS.plosOk ? 'ok' : P.plos >= LIMITS.plosMid ? 'mid' : 'bad', `${pc(P.plos)} harte Anlaute`, {
+      scope: 'Shout', why: 'Plosive (p, t, k, b, d, g) am Anfang betonter Silben geben Screams und Shouts Druck. Kurze Wörter landen auf dem Schlag.', meter: { min: 0, max: 0.8, lo: LIMITS.plosOk, hi: 0.8, v: P.plos },
+      tip: P.plos >= LIMITS.plosOk ? `Hart genug. ${pc(P.mono)} der betonten Wörter sind einsilbig.` : lang === 'en' ? 'Weiche Wörter auf den Schlägen gegen harte tauschen: „fall“ → „break“, „lose“ → „bleed“, „soul“ → „gut“.' : 'Weiche Wörter auf den Schlägen gegen harte tauschen: „fallen“ → „brechen“, „Leere“ → „Dreck“, „Seele“ → „Kopf“.',
+      lines: ids(shoutL),
+    });
+    const a = avg(shoutL);
+    add('callout', 'Callout-Zeile', a <= 8 ? 'ok' : a <= 11 ? 'mid' : 'bad', `Ø ${d1(a)} Silben`, {
+      scope: 'Shout', why: 'Breakdown und Gang-Shout brauchen eine kurze, zitierbare Zeile, die ein Raum zurückschreien kann. Oft ist es das, was vom Song hängen bleibt.',
+      tip: a <= 8 ? 'Kurz genug zum Zurückschreien.' : 'Lang für einen Shout. Eine Zeile mit höchstens 6 bis 8 Silben trifft härter.', lines: ids(shoutL.filter(l => l.syl > 8)),
+    });
+  }
+
+  // Für alle Stile: Bildsprache, Zeigen statt sagen, KI-Vibe, Stolperstellen
+  const c = A.vibe.con, ab = A.vibe.abs;
+  add('image', 'Bildsprache', c >= 0.4 && ab <= 0.5 ? 'ok' : c >= 0.2 ? 'mid' : 'bad', `${pc(c)} der Zeilen mit konkretem Detail`, {
+    why: 'Songs, die hängen bleiben, haben Dinge, Orte, Zahlen und Namen. Abstrakte Wörter wie Liebe, Schmerz oder Freiheit erzählen nichts, was nur dir gehört. Das gilt im Pop genauso wie im Deathcore.', meter: { min: 0, max: 1, lo: 0.4, hi: 1, v: c },
+    tip: c >= 0.4 && ab <= 0.5 ? 'Konkret genug.' : ab > 0.5 ? `${d1(ab)} abstrakte Wörter pro Zeile. Ersetz in jeder zweiten Zeile ein Abstraktum durch einen Gegenstand.` : 'Mehr Dinge, die man anfassen kann: ein Gegenstand pro Strophe, eine Uhrzeit, ein Ort.',
+    lines: ids(all.filter(l => !l.lx.f.con)).slice(0, 12),
+  });
+  const e8 = A.vibe.emo * 8;
+  add('show', 'Zeigen statt sagen', e8 <= 1 ? 'ok' : e8 <= 2 ? 'mid' : 'bad', `${d1(e8)} Gefühlswörter pro 8 Zeilen`, {
+    why: '„Traurig“, „einsam“, „leer“ sagen dem Hörer, was er fühlen soll. Starke Texte zeigen die Situation, das Gefühl entsteht beim Hören.', meter: { min: 0, max: 4, lo: 0, hi: 1, v: e8 },
+    tip: e8 <= 1 ? 'Du zeigst mehr, als du benennst.' : 'Nimm jedes Gefühlswort und frag: Was tust du in dem Moment, was liegt vor dir? Schreib das statt des Wortes.', lines: ids(all.filter(l => l.lx.f.emo)),
+  });
+  const v = A.vibe;
+  add('vibe', 'KI-Vibe', v.level === 'niedrig' ? 'ok' : v.level === 'mittel' ? 'mid' : 'bad', `${v.score} von 100, ${v.level}`, {
+    why: 'Floskeln, KI-Lieblingswörter, Klischee-Reime und Abstraktes, das handelt. Einzelne Treffer sind okay, die Häufung klingt generiert.', meter: { min: 0, max: 100, lo: 0, hi: 20, v: v.score },
+    tip: v.level === 'niedrig' ? 'Klingt nach dir, nicht nach Baukasten.' : 'Geh die Treffer unten durch. Jede Frage dort holt ein Detail heraus, das nur du kennst.', lines: [...new Set(v.hits.filter(h => h.i != null).map(h => h.i))],
+  });
+  const lim = rapL.length > all.length / 2 ? 1 : 1.5, c8 = (8 * A.stats.clus) / all.length;
+  add('clus', 'Stolperstellen', c8 <= lim ? 'ok' : c8 <= lim * 2 ? 'mid' : 'bad', `${A.stats.clus} Konsonantenhäufung${A.stats.clus === 1 ? '' : 'en'}`, {
+    why: 'Viele Konsonanten am Stück bremsen beim Singen, Rappen und Schreien.', tip: c8 <= lim ? 'Läuft flüssig.' : 'Im Flow-Bereich unter „Klang“ sind die Stellen markiert. Ein Wort tauschen reicht oft.', lines: ids(all.filter(l => l.kl.clus.length)),
+  });
+  const rated = out.filter(x => x.st !== 'na');
+  return { crit: out, ok: rated.filter(x => x.st === 'ok').length, total: rated.length, hook: H, secs };
 }
 
 /* ---------- Schreibhilfen ---------- */

@@ -1,6 +1,6 @@
 # Textwerk – Leitfaden für Claude Code
 
-Textwerk ist eine Songwriting-Werkstatt als Web-App. Sie analysiert Songtexte (Silben, Betonung, Reime, Klang, Sinn) und Demo-Aufnahmen (Tempo, Tonart, Energie, Struktur). Sie misst Texte an einer Genre-Messlatte (Metalcore, Hardcore, Deathcore, Trap, Rap, Pop) und erkennt KI-typische Floskeln. Ein KI-Coach schlägt Zeilen, Reime und Hooks vor, nach Regeln gegen KI-Klang. Die Oberfläche ist komplett auf Deutsch und wird vor allem auf dem iPhone genutzt.
+Textwerk ist eine Songwriting-Werkstatt als Web-App. Sie analysiert Songtexte (Silben, Betonung, Reime, Klang, Sinn) und Demo-Aufnahmen (Tempo, Tonart, Energie, Struktur). Sie misst Texte an den Regeln von Metalcore, Hardcore, Deathcore, Trap, Rap und Pop, ohne dass man ein Genre wählt: Die Person mischt Genres, deshalb bekommt jeder Abschnitt einen Stil (Rap, Gesang, Shout) und wird an dessen Handwerk gemessen. Außerdem erkennt sie KI-typische Floskeln. Ein KI-Coach schlägt Zeilen, Reime und Hooks vor, nach Regeln gegen KI-Klang. Die Oberfläche ist komplett auf Deutsch und wird vor allem auf dem iPhone genutzt.
 
 Die Live-App läuft als **claude.ai-Artifact** („Textwerk Songwriting“). Dieses Repo ist die Quelle dafür.
 
@@ -10,7 +10,7 @@ Die Live-App läuft als **claude.ai-Artifact** („Textwerk Songwriting“). Die
 index.html        Markup: Kopfleiste, Schreiben, Dock (Flow, Check, Coach, Demo), zwei Sheets
 styles.css        Gestaltung, Hell/Dunkel über light-dark()
 src/app.js        Oberfläche, Speicher, Coach, Mitlesen mit Klick (DOM)
-src/text.js       Textanalyse, Genres, Messlatte, KI-Vibe – reine Funktionen, kein DOM
+src/text.js       Textanalyse, Stile, Messlatte, KI-Vibe – reine Funktionen, kein DOM
 src/audio.js      Audioanalyse – reine Funktionen auf Float32Array, kein DOM
 tests/            node:test-Tests, synthetisches Audio in tests/synth.mjs
 ```
@@ -36,7 +36,7 @@ Regeln der Artifact-Seite: keine Netzwerkanfragen außer Google Fonts und den CD
 
 ## Oberfläche
 
-- Kopfleiste (schwarz): Song-Liste als Sheet, Speicherstatus, Song-Einstellungen als Sheet (Genre, Tempo mit Tap, Takt, Tonart, Thema, Löschen).
+- Kopfleiste (schwarz): Song-Liste als Sheet, Speicherstatus, Song-Einstellungen als Sheet (Sprache, Tempo mit Tap, Takt, Tonart, Thema, Löschen). Es gibt bewusst keine Genre-Auswahl.
 - Schreiben: Titel, Song-Pills (öffnen das Sheet am passenden Feld), Text / Notizen / Versionen.
 - Editor: transparente Textarea über einem Spiegel-Layer `#bd` in derselben Grid-Zelle. Der Spiegel zeichnet Silben-Rand, Reimbuchstaben, aktuelle Zeile und Floskel-Markierungen. Beide müssen exakt gleich umbrechen (gleiche Schrift, gleiches Padding). Bricht es doch anders um, gleicht `fitCheck()` erst die 3 px iOS-Innenabstand aus (`.fix3`) und schaltet sonst den Spiegel ab (`.plain`).
 - Zeilen-Radar über dem Editor: Werte der Zeile mit dem Cursor, Ziel der nächsten Zeile (`nextTarget`), Reime aus dem eigenen Wortschatz (`ownRhymes`), Abschnitte zum Einfügen. Knöpfe dort nehmen der Textarea den Fokus nicht weg.
@@ -46,11 +46,12 @@ Regeln der Artifact-Seite: keine Netzwerkanfragen außer Google Fonts und den CD
 ## Datenmodell (ein Song)
 
 ```
-{ title, genre: ''|'metalcore'|'hardcore'|'deathcore'|'trap'|'rap'|'pop', lang: 'de'|'en', bpm, meter: '4/4'|'3/4'|'6/8', bars, key, mood,
+{ title, lang: 'de'|'en', bpm, meter: '4/4'|'3/4'|'6/8', bars, key, mood,
   lyrics, ideas, updated,
   coach:    [{ t, a, at, k, slot }],               // letzte Coach-Antworten
   vars:     { '<Abschnitt>#<Zeile>': { alts: [{ t, at, src }] } },   // Zeilen-Varianten
   versions: [{ at, label, lyrics }],               // Textstände, neueste zuerst
+  styles:   { '<Abschnittsname>': 'rap'|'sung'|'shout' },   // Stil von Hand, sonst erkannt
   audio:    { file, dur, bpm, keyName, mode, alt, conf, energy[], loud[], range, segs[], feeling,
               struct: [{ a, b, cl, label }] } }    // erkannte Abschnitte in Sekunden
 ```
@@ -69,8 +70,9 @@ Varianten hängen an der **Position** (Abschnittsname + Zeilennummer, siehe `ana
 - Punch (`punchOf`): Anteil betonter Silben mit Plosiv am Anfang (b, d, g, k, p, t). Grenzen in `LIMITS`.
 - KI-Vibe (`lexLine`, `vibeOf`): Wortlisten in `LEX` (KI-Lieblingswörter, abgegriffen, abstrakt, Gefühlswörter, Personifikationsverben, konkret) und gewichtete Floskel-Muster. Wert = min(100, 100·Gewicht/(Zeilen·0,6+2)); unter 20 niedrig, ab 50 hoch. Jeder Fund trägt eine Frage, die das Spezifische herausholt. Schwächen: Ironie und bewusste Genre-Zitate werden mitgezählt; ein konkreter, aber erfundener Text fällt nicht auf.
 - Konkretheit: Wortliste, Zahlen, im Deutschen großgeschriebene Nomen ohne Abstrakt-Endung, im Englischen Eigennamen und „my/your + Nomen“. Grob, aber auf den Proben stabil.
-- Messlatte (`GENRES`, `genreCheck`): Faustregeln pro Genre, keine Chart-Statistik. Kriterien mit Status ok/mid/bad/na, Begründung, Tipp, Zeilen und optionaler Skala. Ein Kriterium ohne Daten (z. B. Flow-Dichte ohne BPM) ist `na` und zählt nicht mit.
-- Coach: `rules()` enthält den Genre-Maßstab und den Block `ANTI` gegen KI-Klang. Antworten laufen zusätzlich durch `lexLine`. Wörter in `ANTI` und `LEX` zusammen pflegen.
+- Stile (`STYLES`, `styleOf`): Rap (Regeln aus Rap und Trap), Gesang (Pop, Clean-Refrains), Shout (Metalcore, Hardcore, Deathcore). Reihenfolge: von Hand gesetzt (`styles` im Song), Stichwort in der Überschrift ([Part 1], [Strophe 2 Rap], [Bridge Scream], [Refrain clean]), Typ (Breakdown → Shout, Refrain-Teile → Gesang), sonst aus dem Text: Reimdichte ab 0,65 (oder ab 0,5 bei mindestens 3,5 Silben pro Sekunde) oder ab 4 Silben pro Sekunde → Rap, kurze harte Zeilen → Shout, sonst Gesang. Gut gereimte gesungene Strophen liegen bis etwa 0,56, deshalb die hohe Schwelle.
+- Messlatte (`songCheck`): Faustregeln, keine Chart-Statistik. Jedes Kriterium gilt dort, wo es hingehört (`scope`): Reimtechnik, Flow-Wechsel, Wortschatz in Rap-Parts; Reim im Refrain und Sangbarkeit im gesungenen Refrain; Punch und Callout in Shouts; Flow-Dichte je Abschnitt im Bereich seines Stils; Hook, Kontrast, Bildsprache, Zeigen statt sagen, KI-Vibe, Stolperstellen überall. Ein Kriterium ohne Daten (z. B. Flow-Dichte ohne BPM) ist `na` und zählt nicht mit; Kriterien eines Stils, der im Song nicht vorkommt, fehlen ganz.
+- Coach: `rules()` enthält den Szene-Maßstab `SCENE` (alle sechs Genres, nach Stil sortiert) und den Block `ANTI` gegen KI-Klang. Der Kontext nennt den Stil jedes Abschnitts. Antworten laufen zusätzlich durch `lexLine`. Wörter in `ANTI` und `LEX` zusammen pflegen.
 - Neue Heuristiken immer mit einem Test in `tests/` absichern. Für Audio synthetische Songs aus `tests/synth.mjs` verwenden.
 
 ## Konventionen

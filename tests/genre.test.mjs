@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { analyze, genreCheck, mkLine, parse, secType, vseq, rhymeDensity, punchOf, ownRhymes, nextTarget, LIMITS } from '../src/text.js';
+import { analyze, songCheck, styleOf, mkLine, parse, secType, vseq, rhymeDensity, punchOf, ownRhymes, nextTarget, LIMITS } from '../src/text.js';
 
 // Eigene Beispieltexte: einer klingt nach Baukasten, die anderen nach echten Situationen.
 const KI_DE = `[Strophe 1]
@@ -139,20 +139,60 @@ test('KI-Vibe: Baukasten-Texte hoch, echte Situationen niedrig', () => {
   assert.ok(mc.vibe.con > 0.5 && en.vibe.con < 0.3);
 });
 
-test('Messlatte je Genre', () => {
-  const mc = genreCheck(analyze(MC_EN, 'en', '140', '4/4', 2), 'metalcore', { lang: 'en', bpm: 140, title: 'Pick Up' });
-  const ki = genreCheck(analyze(KI_EN, 'en', '140', '4/4', 2), 'metalcore', { lang: 'en', bpm: 140, title: 'Rise' });
+// Gemischter Song: Rap-Strophe ohne Stil im Namen, gesungener Refrain, Breakdown
+const MIX_DE = `[Strophe 1]
+Ich lauf durch den Block mit dem Kopf voller Pläne
+Die Augen sind rot, doch der Stoff ist nicht Träne
+Mein Vater war Koch, ich verkoch nur die Szene
+Der Ofen ist hot, wenn ich vor dir dann stehe
+
+[Refrain]
+Ruf mich an, ruf mich an
+Um halb vier am Kanal
+Ruf mich an, ruf mich an
+Nur noch ein letztes Mal
+
+[Breakdown]
+Kein Ton, kein Takt
+Kopf gegen Beton`;
+
+const st = R => Object.fromEntries(R.crit.map(c => [c.id, c.st]));
+const sty = R => Object.fromEntries(R.secs.map(x => [x.sec.name, x.id]));
+
+test('Stil pro Abschnitt: aus Name, Typ und Text', () => {
+  const mc = songCheck(analyze(MC_EN, 'en', '140', '4/4', 2), { lang: 'en', bpm: 140, title: 'Pick Up' });
+  assert.deepEqual(sty(mc), { 'Verse 1': 'sung', Chorus: 'sung', 'Verse 2': 'sung', Breakdown: 'shout' });
+  const mix = songCheck(analyze(MIX_DE, 'de', '90', '4/4', 1), { lang: 'de', bpm: 90, title: 'Ruf mich an' });
+  assert.deepEqual(sty(mix), { 'Strophe 1': 'rap', Refrain: 'sung', Breakdown: 'shout' });
+  assert.equal(mix.secs[0].how, 'auto');
+  // Überschrift und Hand schlagen die Erkennung
+  const named = analyze('[Bridge Scream]\nIch sehe dich im Licht der alten Stadt\nUnd warte hier, bis jemand mich vergisst', 'de', '', '4/4', 2);
+  assert.equal(styleOf(named.secs[0], { lang: 'de' }).id, 'shout');
+  const man = songCheck(analyze(MC_EN, 'en', '140', '4/4', 2), { lang: 'en', bpm: 140, styles: { 'Verse 1': 'shout' } });
+  assert.equal(sty(man)['Verse 1'], 'shout');
+  assert.equal(man.secs[0].how, 'du');
+});
+
+test('Messlatte: jedes Kriterium dort, wo es hingehört', () => {
+  const mc = songCheck(analyze(MC_EN, 'en', '140', '4/4', 2), { lang: 'en', bpm: 140, title: 'Pick Up' });
+  const ki = songCheck(analyze(KI_EN, 'en', '140', '4/4', 2), { lang: 'en', bpm: 140, title: 'Rise' });
   assert.ok(mc.ok >= mc.total - 1, `${mc.ok}/${mc.total}`);
-  assert.ok(ki.ok <= mc.ok - 4, `${ki.ok}/${ki.total}`);
-  const st = R => Object.fromEntries(R.crit.map(c => [c.id, c.st]));
+  assert.ok(ki.ok <= mc.ok - 3, `${ki.ok}/${ki.total}`);
   assert.equal(st(mc).callout, 'ok');
+  assert.equal(st(mc).tech, undefined); // kein Rap-Part, also keine Reimtechnik-Pflicht
   assert.equal(st(ki).vibe, 'bad');
-  const rap = genreCheck(analyze(RAP_DE, 'de', '90', '4/4', 1), 'rap', { lang: 'de', bpm: 90 });
-  assert.equal(st(rap).rhyme, 'ok');
+  // Mischung: Reimtechnik nur im Rap-Part, Sangbarkeit im gesungenen Refrain, Callout im Breakdown
+  const mix = songCheck(analyze(MIX_DE, 'de', '90', '4/4', 1), { lang: 'de', bpm: 90, title: 'Ruf mich an' });
+  for (const id of ['tech', 'sing', 'rhyme', 'callout', 'contrast']) assert.ok(id in st(mix), id);
+  assert.equal(st(mix).tech, 'ok');
+  assert.equal(st(mix).callout, 'ok');
+  assert.equal(st(mix).contrast, 'ok');
+  assert.equal(mix.crit.find(c => c.id === 'tech').scope, 'Rap');
+  const rap = songCheck(analyze(RAP_DE, 'de', '90', '4/4', 1), { lang: 'de', bpm: 90 });
+  assert.equal(st(rap).tech, 'ok');
   assert.equal(st(rap).var, 'bad'); // alle Zeilen gleich lang
-  const noBpm = genreCheck(analyze(RAP_DE, 'de', '', '4/4', 1), 'rap', { lang: 'de' });
-  assert.equal(st(noBpm).dens, 'na');
-  assert.equal(genreCheck(analyze('', 'de', '', '4/4', 2), 'pop', {}).total, 0);
+  assert.equal(st(songCheck(analyze(RAP_DE, 'de', '', '4/4', 1), { lang: 'de' })).dens, 'na');
+  assert.equal(songCheck(analyze('', 'de', '', '4/4', 2), {}).total, 0);
 });
 
 test('Reime aus dem eigenen Wortschatz', () => {

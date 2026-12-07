@@ -1,5 +1,5 @@
 // Textwerk – Oberfläche, Speicher, Coach. Reine Analyse steckt in text.js und audio.js.
-import { BPB, CL, INSTR, VCAT, GENRES, GENRE_IDS, analyze, mkLine, klangLine, lexLine, coachLines, lineDiff, genreCheck, ownRhymes, nextTarget } from './text.js';
+import { BPB, CL, INSTR, VCAT, STYLES, STYLE_IDS, REFS, SECTIONS, SCENE, styleOf, analyze, mkLine, klangLine, lexLine, coachLines, lineDiff, songCheck, ownRhymes, nextTarget } from './text.js';
 import { tempoOf, keyOf, energyOf, feelingOf, structureOf, alignSections, numbered, LABELS } from './audio.js';
 
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
@@ -16,20 +16,20 @@ const ICON = {
 };
 const ST = { ok: 'auf Genre-Niveau', mid: 'knapp daneben', bad: 'deutlich daneben', na: 'nicht messbar' };
 
-let songs = {}, curId = null, dirty = false, store = null, saveT = 0, anT = 0, A = null, R = null, sampleFn = null, busy = false;
+let mixShown = '', songs = {}, curId = null, dirty = false, store = null, saveT = 0, anT = 0, A = null, R = null, sampleFn = null, busy = false;
 let selLine = -1, lastAudio = null, pr = null, mode = 'rhythm', verCmp = -1, verDel = -1, tab = 'write', openCrit = null, caretLi = -1, radarX = '', corpus = null;
 const saving = {}, again = {};
 const cur = () => songs[curId];
 const lang = () => cur().lang || 'de';
 
 const SAMPLE = {
-  title: 'Radio an', genre: 'pop', lang: 'de', bpm: '96', meter: '4/4', bars: 2, key: '', mood: 'Nacht, Sehnsucht, Aufbruch',
+  title: 'Radio an', lang: 'de', bpm: '96', meter: '4/4', bars: 2, key: '', mood: 'Nacht, Sehnsucht, Aufbruch',
   ideas: '– „Ampeln zählen“ als Bild für Warten?\n– Titel-Alternative: Bis keiner mehr kennt',
   lyrics: "[Strophe 1]\nDie Straßen glänzen nach dem Regen\nIch zähl die Lichter bis nach Haus\nIch hab so viel noch nicht gesagt\nUnd morgen früh sieht's anders aus\n\n[Refrain]\nLass das Radio an\nBis die Nacht verbrennt\nWir sind laut, wir sind wach\nBis uns keiner mehr kennt\n\n[Strophe 2]\nIm Treppenhaus riecht es noch nach Erinnerung\nDein Lachen hängt noch an der Wand\nIch schreib dir Zeilen ohne Ende\nUnd keine davon hält die Hand\n\n[Refrain]",
   vars: { 'Strophe 2#0': { alts: [{ t: "Im Treppenhaus riecht's noch nach dir", at: 0, src: 'eigene' }] } },
 };
 const newId = () => 's' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-function blank() { return { id: newId(), title: '', genre: cur()?.genre || '', lang: cur()?.lang || 'de', bpm: '', meter: '4/4', bars: cur()?.bars || 2, key: '', mood: '', lyrics: '', ideas: '', coach: [], vars: {}, versions: [], updated: Date.now() }; }
+function blank() { return { id: newId(), title: '', styles: {}, lang: cur()?.lang || 'de', bpm: '', meter: '4/4', bars: cur()?.bars || 2, key: '', mood: '', lyrics: '', ideas: '', coach: [], vars: {}, versions: [], updated: Date.now() }; }
 function status(t, kind = '') { $('#status').textContent = t; $('#saveDot').className = 'save ' + kind; $('#saveDot').title = t; }
 
 /* ---------- Speicher: Claude-Konto (db) mit Fallback localStorage ---------- */
@@ -60,24 +60,16 @@ function loadSong(id, keepAudio = false) {
   renderHead(); renderLib(); runAnalysis(true); renderRadar(); renderAudio(); renderAnswers(); renderVersions(); renderIdeaActs(); showImp(); lsSave();
 }
 
-/* ---------- Kopf: Titel, Song-Pills, Genre ---------- */
+/* ---------- Kopf: Titel, Song-Pills, Stil-Mischung ---------- */
+const mixOf = () => (R ? [...new Set(R.secs.map(x => x.id))].map(id => STYLES[id].name).join(' + ') : '');
 function renderHead() {
-  const s = cur(), G = GENRES[s.genre || ''], b = +s.bars || 2;
+  const s = cur(), b = +s.bars || 2, mix = mixOf();
   $('#libTitle').textContent = (s.sample ? 'Beispiel: ' : '') + (s.title || 'Ohne Titel');
-  const P = [['genre', s.genre ? G.short : 'Genre wählen', !s.genre, 1], ['bpm', s.bpm ? `${s.bpm} BPM` : 'Tempo', !s.bpm], ['bars', `${s.meter || '4/4'}, ${b} ${b > 1 ? 'Takte' : 'Takt'} pro Zeile`],
+  const P = [...(mix ? [['mix', mix, false, 1]] : []), ['bpm', s.bpm ? `${s.bpm} BPM` : 'Tempo', !s.bpm], ['bars', `${s.meter || '4/4'}, ${b} ${b > 1 ? 'Takte' : 'Takt'} pro Zeile`],
     ['key', s.key || 'Tonart', !s.key], ['mood', s.mood || 'Thema', !s.mood]];
-  $('#pills').innerHTML = P.map(([f, t, empty, g]) => `<button type="button" class="pill${empty ? ' unset' : g ? ' gen' : ''}" data-f="${f}">${empty ? '+ ' : ''}${esc(t)}</button>`).join('');
-  const pick = [...GENRE_IDS, ''].map(id => `<button type="button" class="gp" data-g="${id}" aria-pressed="${id === (s.genre || '')}">${esc(id ? GENRES[id].short : 'Ohne')}</button>`).join('');
-  $('#gpick').innerHTML = pick; $('#gpick2').innerHTML = pick;
-  $('#gHint').innerHTML = esc(G.line) + (s.genre && G.bars !== b ? ` <button type="button" class="btn sm" data-bars="${G.bars}">${G.bars} ${G.bars > 1 ? 'Takte' : 'Takt'} pro Zeile, wie im ${esc(G.short)} üblich</button>` : '');
-  $('#coachSub').textContent = s.genre ? `misst an ${G.name}, kennt Text, Klang und Demo` : 'kennt Text, Messlatte, Klang und Demo';
+  $('#pills').innerHTML = P.map(([f, t, empty, g]) => `<button type="button" class="pill${empty ? ' unset' : g ? ' gen' : ''}" data-f="${f}"${f === 'mix' ? ' title="Stile der Abschnitte, Details im Check"' : ''}>${empty ? '+ ' : ''}${esc(t)}</button>`).join('');
 }
-function setGenre(g) { const s = cur(); s.genre = g; touch(); renderHead(); runAnalysis(true); renderIdeaActs(); showImp(); }
-document.addEventListener('click', e => {
-  const g = e.target.closest('[data-g]'); if (g) { setGenre(g.dataset.g); return; }
-  const b = e.target.closest('[data-bars]'); if (b) { $('#bars').value = b.dataset.bars; $('#bars').dispatchEvent(new Event('input')); }
-});
-$('#pills').addEventListener('click', e => { const p = e.target.closest('[data-f]'); if (!p) return; const f = p.dataset.f; openSheet('setSheet', f === 'genre' ? '#gpick2 [aria-pressed=true]' : '#' + f); });
+$('#pills').addEventListener('click', e => { const p = e.target.closest('[data-f]'); if (!p) return; const f = p.dataset.f; if (f === 'mix') { setTab('check'); return; } openSheet('setSheet', '#' + f); });
 
 /* ---------- Sheets ---------- */
 let sheet = null, sheetRet = null;
@@ -100,7 +92,7 @@ function renderLib() {
   const L = Object.values(songs).sort((a, b) => (b.updated || 0) - (a.updated || 0));
   $('#libList').innerHTML = L.map(s => {
     const n = (s.lyrics || '').split('\n').filter(x => x.trim() && !/^\[.*\]$/.test(x.trim())).length;
-    return `<li><button type="button" class="${s.id === curId ? 'on' : ''}" data-id="${esc(s.id)}"><b>${esc((s.sample ? 'Beispiel: ' : '') + (s.title || 'Ohne Titel'))}</b><span>${esc([s.genre && GENRES[s.genre] ? GENRES[s.genre].short : '', `${n} Zeile${n === 1 ? '' : 'n'}`].filter(Boolean).join(', '))}</span><time>${s.updated ? esc(when(s.updated)) : ''}</time></button></li>`;
+    return `<li><button type="button" class="${s.id === curId ? 'on' : ''}" data-id="${esc(s.id)}"><b>${esc((s.sample ? 'Beispiel: ' : '') + (s.title || 'Ohne Titel'))}</b><span>${esc([`${n} Zeile${n === 1 ? '' : 'n'}`, s.mood].filter(Boolean).join(', '))}</span><time>${s.updated ? esc(when(s.updated)) : ''}</time></button></li>`;
   }).join('');
   $('#libTitle').textContent = (cur().sample ? 'Beispiel: ' : '') + (cur().title || 'Ohne Titel');
 }
@@ -120,11 +112,11 @@ $('#delYes').addEventListener('click', () => {
 /* ---------- Analyse ---------- */
 function runAnalysis(full) {
   const s = cur(); A = analyze(s.lyrics || '', lang(), s.bpm, s.meter, s.bars);
-  R = genreCheck(A, s.genre || '', { lang: lang(), bpm: s.bpm, title: s.title });
-  renderEditor(); renderMini();
+  R = songCheck(A, { lang: lang(), bpm: s.bpm, title: s.title, styles: s.styles });
+  renderEditor(); renderMini(); if (mixOf() !== mixShown) { mixShown = mixOf(); renderHead(); }
   clearTimeout(anT); if (full) renderTools(); else anT = setTimeout(renderTools, 280);
 }
-function renderTools() { renderFlow(); renderCheck(); renderLineSel(); }
+function renderTools() { renderFlow(); renderCheck(); renderLineSel(); renderIdeaActs(); }
 const altsOf = l => (cur().vars?.[l.slot]?.alts) || [];
 const whereOf = i => { const l = A.flat[i]; if (!l) return ''; const s = A.secs.find(q => q.lines.includes(l)); return `${s.name}, Z. ${s.lines.indexOf(l) + 1}`; };
 function renderMini() {
@@ -145,10 +137,10 @@ function marked(raw, l) {
 }
 function renderEditor() {
   if ($('#wText').hidden) return;
-  const ta = $('#lyrics'), raw = ta.value.split('\n'), byLi = new Map(A.flat.map(l => [l.li, l])), hdr = new Map(A.secs.filter(s => s.hl >= 0).map(s => [s.hl, s]));
+  const ta = $('#lyrics'), raw = ta.value.split('\n'), byLi = new Map(A.flat.map(l => [l.li, l])), hdr = new Map(A.secs.filter(s => s.hl >= 0).map(s => [s.hl, s])), sty = new Map(R.secs.map(x => [x.sec, x]));
   $('#bd').innerHTML = raw.map((t, li) => {
     const l = byLi.get(li), h = hdr.get(li); let inner = esc(t), g = '';
-    if (h) { const c = SECC[h.type]; inner = `<span style="--c:${c != null ? `var(--r${c})` : 'var(--mut)'}">${esc(t)}</span>`; g = `<b class="g hd">${h.lines.length ? h.lines.length + ' Z.' : 'Wdh.'}</b>`; }
+    if (h) { const c = SECC[h.type]; inner = `<span style="--c:${c != null ? `var(--r${c})` : 'var(--mut)'}">${esc(t)}</span>`; const y = sty.get(h); g = `<b class="g hd${y ? ' y-' + y.id : ''}">${y ? STYLES[y.id].name : INSTR.has(h.type) ? '' : 'Wdh.'}</b>`; }
     else if (l) { inner = marked(t, l); g = `<b class="g${l.off != null ? ' off' : ''}" style="--c:var(--r${l.g % 6})"><i>${l.syl}</i>${l.kind !== 'n' ? `<u class="${l.kind}">${esc(l.letter)}</u>` : ''}</b>`; }
     return `<div class="bl${li === caretLi ? ' cur' : ''}${h ? ' h' : ''}">${inner || '​'}${g}</div>`;
   }).join('');
@@ -180,7 +172,15 @@ function rhymeChips(word) {
   if (!r.pure.length && !r.near.length) return `<span class="lbl">Noch keine Reime auf „${esc(word)}“ in deinen Songs und Notizen.</span>`;
   return `<span class="lbl">Aus deinem Wortschatz, reimt auf „${esc(word)}“. Tippen fügt das Wort ein.</span>` + r.pure.map(w => `<button type="button" class="wd" data-word="${esc(w)}">${esc(w)}</button>`).join('') + r.near.map(w => `<button type="button" class="wd near" data-word="${esc(w)}">${esc(w)}</button>`).join('');
 }
-function sectionNames() { return (GENRES[cur().genre || ''].secs || []).concat(['Intro', 'Outro']).filter((x, i, a) => a.indexOf(x) === i); }
+const sectionNames = () => SECTIONS;
+// Stil eines Abschnitts: erkannt oder von Hand. Tippen wechselt Rap → Gesang → Shout; landet es wieder bei der Erkennung, fällt die Hand-Einstellung weg.
+const styleNote = y => (y.how === 'auto' ? `erkannt: ${y.why}` : y.how === 'du' ? 'von dir gesetzt' : y.how === 'name' ? 'aus der Überschrift' : 'üblich für diesen Teil');
+function cycleStyle(name) {
+  const s = cur(), x = R.secs.find(q => q.sec.name === name); if (!x) return;
+  const next = STYLE_IDS[(STYLE_IDS.indexOf(x.id) + 1) % STYLE_IDS.length], auto = styleOf(x.sec, { lang: lang(), bpm: s.bpm, beats: A.beats }).id;
+  s.styles = { ...(s.styles || {}) }; if (next === auto) delete s.styles[name]; else s.styles[name] = next;
+  touch(); runAnalysis(true);
+}
 // Reimziel für die Zeile, an der gerade geschrieben wird: aus der Zeile davor im selben Abschnitt
 function targetOf(l) { const p = A.flat[l.i - 1], S = A.secs.find(s => s.lines.includes(l)); return p && S.lines.includes(p) ? nextTarget(A, p.i) : null; }
 let rWord = '';
@@ -201,7 +201,8 @@ function renderRadar() {
       <span class="acts2"><button type="button" class="btn sm" data-rx="rh" aria-expanded="${radarX === 'rh'}">Reime</button><button type="button" class="btn sm" data-rx="var">Varianten</button>${plus}</span>`;
   } else if (h) {
     const n = h.lines.length, avg = n ? h.lines.reduce((a, x) => a + x.syl, 0) / n : 0;
-    main = `<p><b>${esc(h.name)}</b>: ${n ? `${n} Zeilen, Ø ${num(avg)} Silben, Reimschema ${esc(h.scheme)}` : 'Wiederholung, der Text kommt vom ersten gleichnamigen Abschnitt'}</p>${plus}`;
+    const y = R.secs.find(x => x.sec === h);
+    main = `<p><b>${esc(h.name)}</b>: ${n ? `${n} Zeilen, Ø ${num(avg)} Silben, Reimschema ${esc(h.scheme)}` : 'Wiederholung, der Text kommt vom ersten gleichnamigen Abschnitt'}${y ? `. Stil ${STYLES[y.id].name}, ${styleNote(y)}.` : ''}</p>${y ? `<button type="button" class="btn sm y-${y.id}" data-rx="sty" aria-label="Stil von ${esc(h.name)}: ${STYLES[y.id].name}. Tippen wechselt den Stil.">Stil: ${STYLES[y.id].name}</button>` : ''}${plus}`;
   } else {
     const prev = A.flat.find(x => x.li === li - 1), t = prev ? nextTarget(A, prev.i) : null;
     if (t && !t.done) {
@@ -222,6 +223,7 @@ $('#radar').addEventListener('click', e => {
   if (ins) { insertSection(ins.dataset.ins); radarX = ''; renderRadar(); return; }
   if (!r) return; const k = r.dataset.rx, l = A.flat.find(x => x.li === caretLi);
   if (k === 'ins' || k === 'rh') { radarX = radarX === k ? '' : k; renderRadar(); return; }
+  if (k === 'sty') { const h = A.secs.find(x => x.hl === caretLi); if (h) cycleStyle(h.name); renderRadar(); return; }
   if (k === 'var' && l) { selLine = l.i; renderFlow(); setTab('flow'); requestAnimationFrame(() => document.querySelector(`.ln[data-i="${l.i}"]`)?.scrollIntoView({ block: 'center' })); return; }
   if (k === 'coachrh' && rWord) { $('#rhymeWord').value = rWord; setTab('coach'); ask('rhyme'); }
 });
@@ -355,16 +357,17 @@ function showInText(li) {
 
 /* ---------- Check: Messlatte und KI-Vibe ---------- */
 function lineChips(L) { return L.length ? `<div class="lines">${L.slice(0, 8).map(i => `<button type="button" class="lchip" data-show="${i}">${esc(whereOf(i))}: ${esc(A.flat[i].text.slice(0, 32))}</button>`).join('')}</div>` : ''; }
+const SCOPE = { Rap: 'rap', Gesang: 'sung', Shout: 'shout' };
 function critRow(c) {
   const open = openCrit === c.id, m = c.meter, pc = v => Math.max(0, Math.min(100, ((v - m.min) / (m.max - m.min)) * 100));
   const trk = m ? `<span class="trk" aria-hidden="true"><i class="zone" style="left:${pc(m.lo)}%;width:${pc(m.hi) - pc(m.lo)}%"></i><i class="pt" style="left:${pc(m.v)}%"></i></span>` : '';
-  return `<div class="cr ${c.st}"><button type="button" class="cr-h" data-c="${c.id}" aria-expanded="${open}"><span class="mk" title="${ST[c.st]}">${ICON[c.st]}<span class="sr">${ST[c.st]}</span></span><span class="nm">${esc(c.name)}</span><span class="vl">${esc(c.val)}</span>${trk}</button>
+  return `<div class="cr ${c.st}"><button type="button" class="cr-h" data-c="${c.id}" aria-expanded="${open}"><span class="mk" title="${ST[c.st]}">${ICON[c.st]}<span class="sr">${ST[c.st]}</span></span><span class="nm">${esc(c.name)}${c.scope ? ` <small class="y-${SCOPE[c.scope]}">${esc(c.scope)}</small>` : ''}</span><span class="vl">${esc(c.val)}</span>${trk}</button>
   ${open ? `<div class="cr-b"><p>${esc(c.why)}</p>${c.tip ? `<p class="tip">${esc(c.tip)}</p>` : ''}${lineChips(c.lines)}</div>` : ''}</div>`;
 }
 function renderCheck() {
-  const s = cur(), G = R.G;
-  if (!A.flat.length) { $('#board').innerHTML = '<div class="empty" style="margin-top:16px">Sobald Text da ist, misst Textwerk ihn hier an deinem Genre.</div>'; $('#vibe').innerHTML = ''; return; }
-  $('#board').innerHTML = `<div class="score"><div class="big"><b>${R.ok}</b><span>von ${R.total}</span></div><div><h3>${esc(s.genre ? 'Messlatte ' + G.name : 'Allgemeine Messlatte')}</h3><p>${esc(G.line)}</p>${G.refs ? `<p class="refs">Zum Vergleich: ${esc(G.refs)}</p>` : ''}</div></div>
+  if (!A.flat.length) { $('#styles').innerHTML = ''; $('#board').innerHTML = '<div class="empty" style="margin-top:16px">Sobald Text da ist, misst Textwerk ihn hier an der Szene.</div>'; $('#vibe').innerHTML = ''; return; }
+  $('#styles').innerHTML = R.secs.length ? `<div class="sth"><h3>Stile im Song</h3><span>Tippen wechselt Rap, Gesang, Shout</span></div><div class="stys">${R.secs.map(x => `<button type="button" class="sty y-${x.id}" data-sty="${esc(x.sec.name)}" aria-label="${esc(x.sec.name)}: ${STYLES[x.id].name}, ${esc(styleNote(x))}. Tippen wechselt den Stil."><b>${esc(x.sec.name)}</b><span>${STYLES[x.id].name}</span><small>${esc(styleNote(x))}</small></button>`).join('')}</div>` : '';
+  $('#board').innerHTML = `<div class="score"><div class="big"><b>${R.ok}</b><span>von ${R.total}</span></div><div><h3>Messlatte</h3><p>Jeder Abschnitt zählt nach seinem Stil: Rap-Parts wie im Rap und Trap, Gesang wie im Pop und in Clean-Refrains, Shouts wie im Metalcore, Hardcore und Deathcore. Bildsprache und KI-Vibe gelten überall.</p><p class="refs">Zum Vergleich: ${esc(REFS)}</p></div></div>
   <div class="meters">${R.crit.map(critRow).join('')}</div>`;
   const V = A.vibe, order = ['phr', 'ai', 'pers', 'rhy', 'sim', 'mild', 'emo'], groups = order.map(c => [c, V.hits.filter(h => h.cat === c)]).filter(g => g[1].length);
   const sum = { niedrig: 'Klingt nach dir. Keine Häufung von Floskeln oder KI-typischen Wörtern.', mittel: 'Ein paar Stellen klingen nach Baukasten. Die Fragen unten holen Details heraus, die nur du kennst.', hoch: 'Der Text klingt generisch. Nimm dir die markierten Zeilen einzeln vor: Was hast du wirklich gesehen, gesagt, getan?' }[V.level];
@@ -374,6 +377,7 @@ function renderCheck() {
    ${V.hits.length ? '<button type="button" class="btn pri" data-k="unai">Coach: KI-Vibe raus, in deiner Stimme</button>' : ''}</div>`;
 }
 $('#p-check').addEventListener('click', e => {
+  const y = e.target.closest('[data-sty]'); if (y) { cycleStyle(y.dataset.sty); document.querySelector(`[data-sty="${CSS.escape(y.dataset.sty)}"]`)?.focus(); return; }
   const c = e.target.closest('[data-c]'); if (c) { openCrit = openCrit === c.dataset.c ? null : c.dataset.c; renderCheck(); return; }
   const sh = e.target.closest('[data-show]'); if (sh) { const l = A.flat[+sh.dataset.show]; if (l) showInText(l.li); return; }
   const k = e.target.closest('[data-k]'); if (k) { setTab('coach'); ask(k.dataset.k); }
@@ -527,9 +531,9 @@ function renderLineSel() {
 }
 $('#lineSel').addEventListener('change', () => { const l = A.flat[+$('#lineSel').value]; if (l) $('#rhymeWord').value = l.end; });
 function context() {
-  const s = cur(), bpb = BPB[s.meter] || 4, b = +s.bars || 2, G = GENRES[s.genre || ''];
+  const s = cur(), bpb = BPB[s.meter] || 4, b = +s.bars || 2, sty = new Map(R.secs.map(x => [x.sec, x]));
   let o = `SONG: „${s.title || 'Ohne Titel'}“\nSprache der Lyrics: ${s.lang === 'en' ? 'Englisch' : 'Deutsch'}\n`;
-  o += s.genre ? `Genre: ${G.name}\n` : 'Genre: nicht gewählt\n';
+  if (R.secs.length) o += `Stile der Abschnitte (Genres gemischt): ${R.secs.map(x => `${x.sec.name} ${STYLES[x.id].long}`).join(', ')}\n`;
   o += +s.bpm ? `Tempo: ${s.bpm} BPM, ${s.meter}, ${b} Takt(e) pro Zeile = ${bpb * b} Schläge ≈ ${num((bpb * b * 60) / s.bpm)} s pro Zeile\n` : 'Tempo: noch nicht angegeben\n';
   if (s.key) o += `Tonart: ${s.key}\n`; if (s.mood) o += `Thema/Stimmung laut Songwriter: ${s.mood}\n`;
   const a = lastAudio || s.audio;
@@ -538,10 +542,10 @@ function context() {
     if (a.struct) { const names = numbered(a.struct), map = alignSections(textSecs(), a.struct), T = textSecs(); o += 'Struktur der Demo: ' + a.struct.map((g, i) => `${names[i]} ${fmt(g.a)}–${fmt(g.b)} (${barsOf(g, a)} Takte${map[i] >= 0 ? `, Text: ${T[map[i]].name}` : ''})`).join(' · ') + '\n'; }
   }
   o += '\nTEXT mit automatischer Analyse (Silben, Reimgruppe, Betonung x/X, Endvokal; alles geschätzt; Text in Klammern = Ad-lib):\n';
-  A.secs.forEach(sec => { o += `[${sec.name}]\n`; if (!sec.lines.length) o += '(Wiederholung)\n'; sec.lines.forEach(l => { const e = l.kl.end; o += `${l.text}   (${l.syl} S., ${l.letter}, ${l.pat}${e ? `, Endvokal ${e.v} ${CL[e.cls]}` : ''}${l.kl.clus.length ? ', Konsonantenhäufung: ' + l.kl.clus.join('; ') : ''})\n`; }); });
+  A.secs.forEach(sec => { const y = sty.get(sec); o += `[${sec.name}]${y ? `   (Stil: ${STYLES[y.id].long})` : ''}\n`; if (!sec.lines.length) o += '(Wiederholung)\n'; sec.lines.forEach(l => { const e = l.kl.end; o += `${l.text}   (${l.syl} S., ${l.letter}, ${l.pat}${e ? `, Endvokal ${e.v} ${CL[e.cls]}` : ''}${l.kl.clus.length ? ', Konsonantenhäufung: ' + l.kl.clus.join('; ') : ''})\n`; }); });
   if (!A.flat.length) o += '(noch kein Text)\n';
   const W = [...A.warn, ...A.kwarn]; if (W.length) o += '\nAuffälligkeiten laut Analyse:\n' + W.map(w => '- ' + w.t).join('\n') + '\n';
-  if (R.total) o += `\nMESSLATTE ${s.genre ? G.name : 'allgemein'} (automatisch, ${R.ok} von ${R.total} auf Niveau):\n` + R.crit.map(c => `- ${c.name}: ${c.val} → ${ST[c.st]}`).join('\n') + '\n';
+  if (R.total) o += `\nMESSLATTE (automatisch, jeder Abschnitt nach seinem Stil, ${R.ok} von ${R.total} auf Niveau):\n` + R.crit.map(c => `- ${c.name}${c.scope ? ` (${c.scope})` : ''}: ${c.val} → ${ST[c.st]}`).join('\n') + '\n';
   if (A.vibe.hits.length) o += `KI-Vibe ${A.vibe.score}/100 (${A.vibe.level}). Markiert: ` + A.vibe.hits.slice(0, 14).map(h => `„${h.t}“ (${VCAT[h.cat]}, ${h.where})`).join('; ') + '\n';
   if ((s.ideas || '').trim()) o += `\nIdeen-Notizen des Songwriters:\n${s.ideas.slice(0, 1500)}\n`;
   return o;
@@ -555,35 +559,37 @@ const ANTI = `STIL-REGELN GEGEN KI-KLANG (gelten für jede Zeile, die du vorschl
 - Bleib in der Stimme des Songwriters: seine Wörter, seine Perspektive, seine Welt. Erfinde keine neue Geschichte.
 - Zitiere keine Zeilen aus fremden Songs. Künstlernamen nur als Orientierung für Haltung und Technik.`;
 function rules() {
-  const G = GENRES[cur().genre || ''];
-  return 'Du bist ein Songwriting-Coach und Texter, der selbst in der Szene schreibt. Du hilfst einem Songwriter bei seinen eigenen Texten und misst sie ehrlich am Niveau veröffentlichter Songs im Genre. Antworte auf Deutsch, Textvorschläge in der Sprache des Songs. Sei konkret statt höflich: zitiere betroffene Zeilen, setze jede vorgeschlagene Liedzeile in Anführungszeichen „…“ und schreib die Silbenzahl in Klammern dahinter, z. B. „Neue Zeile hier“ (8). Die automatischen Angaben sind Schätzungen; prüfe sie selbst. Keine Einleitung, kein Lob-Vorspann, keine Zusammenfassung am Ende. Höchstens etwa 300 Wörter. Format: kurze Überschriften mit ###, Spiegelstriche mit -, wichtige Zeilen **fett**.\n\n'
-    + (G.coach ? `GENRE-MASSSTAB: ${G.coach}${G.refs ? ` Orientierung: ${G.refs}.` : ''}\n\n` : '') + ANTI;
+  return 'Du bist ein Songwriting-Coach und Texter, der selbst in der Szene schreibt. Du hilfst einem Songwriter bei seinen eigenen Texten und misst sie ehrlich am Niveau veröffentlichter Songs. Antworte auf Deutsch, Textvorschläge in der Sprache des Songs. Sei konkret statt höflich: zitiere betroffene Zeilen, setze jede vorgeschlagene Liedzeile in Anführungszeichen „…“ und schreib die Silbenzahl in Klammern dahinter, z. B. „Neue Zeile hier“ (8). Die automatischen Angaben sind Schätzungen; prüfe sie selbst. Keine Einleitung, kein Lob-Vorspann, keine Zusammenfassung am Ende. Höchstens etwa 300 Wörter. Format: kurze Überschriften mit ###, Spiegelstriche mit -, wichtige Zeilen **fett**.\n\n'
+    + `MASSSTAB DER SZENE:\n${SCENE}\nOrientierung für Haltung und Technik: ${REFS}.\n\n` + ANTI;
 }
 const IDEAS = {
-  breakdown: 'Breakdown-Zeilen', gang: 'Gang-Shouts', imagery: 'Brutale Bilder', multis: 'Mehrsilber-Ketten', adlib: 'Hook und Ad-libs', prechorus: 'Pre-Chorus',
+  breakdown: 'Breakdown-Zeilen', gang: 'Gang-Shouts', imagery: 'Drastische Bilder', multis: 'Mehrsilber-Ketten', adlib: 'Hook und Ad-libs', prechorus: 'Pre-Chorus',
   hook: 'Hook-Ideen', images: 'Bilder', next: 'Ich hänge fest', title: 'Titel-Ideen',
 };
-const GENRE_IDEAS = { metalcore: ['breakdown'], hardcore: ['gang'], deathcore: ['breakdown', 'imagery'], trap: ['adlib'], rap: ['multis'], pop: ['prechorus'] };
+// Werkzeuge aus der Szene, je Stil. Passende zuerst und hervorgehoben, die anderen bleiben erreichbar, weil Genres hier gemischt werden.
+const STYLE_IDEAS = { rap: ['multis', 'adlib'], shout: ['breakdown', 'gang', 'imagery'], sung: ['prechorus'] };
 function renderIdeaActs() {
-  const g = GENRE_IDEAS[cur().genre] || [];
-  $('#ideaActs').innerHTML = [...g, 'hook', 'images', 'next', 'title'].map(k => `<button class="chip${g.includes(k) ? ' gen' : ''}" data-k="${k}" type="button">${IDEAS[k]}</button>`).join('');
+  const have = new Set((R ? R.secs : []).map(x => x.id)), hot = STYLE_IDS.filter(id => have.has(id)).flatMap(id => STYLE_IDEAS[id]);
+  const rest = Object.values(STYLE_IDEAS).flat().filter(k => !hot.includes(k));
+  $('#ideaActs').innerHTML = [...hot, 'hook', 'images', 'next', 'title', ...rest].map(k => `<button class="chip${hot.includes(k) ? ' gen' : ''}" data-k="${k}" type="button">${IDEAS[k]}</button>`).join('');
   setBusy(busy);
 }
 function task(k) {
-  const s = cur(), G = GENRES[s.genre || ''], g = s.genre ? G.short : 'dem Song', l = A.flat[+$('#lineSel').value], w = $('#rhymeWord').value.trim();
+  const s = cur(), l = A.flat[+$('#lineSel').value], w = $('#rhymeWord').value.trim();
   if (k === 'rewrite') {
-    if (!l) return null; const sec = A.secs.find(q => q.lines.includes(l)), p = partnerOf(l), alts = altsOf(l).map(a => a.t);
-    return [`Varianten: „${l.text}“`, `Schreibe die Zeile „${l.text}“ (${sec.name}, ${l.syl} Silben${l.ref != null ? `, Parallelzeile hat ${l.ref}` : ''}, Betonung ${l.pat}) in 4 Varianten um: gleiche Silbenzahl (±1) und ähnliche Betonung, damit sie auf dieselbe Melodie passt${p ? `; der Reim auf „${p.end}“ soll erhalten bleiben` : ''}; auf der letzten betonten Silbe möglichst ein offener Vokal. Varianten: 1) näher am Gefühl, aber gezeigt statt benannt, 2) konkreter, mit einem Detail aus der Welt des Songs, 3) einfacher und sangbarer, 4) mutiger, so wie es im ${g} auf Top-Niveau klingen würde. Je ein Halbsatz, warum.${alts.length ? ` Diese Varianten gibt es schon, wiederhole sie nicht: ${alts.map(t => `„${t}“`).join(', ')}.` : ''}`, l.slot];
+    if (!l) return null; const sec = A.secs.find(q => q.lines.includes(l)), p = partnerOf(l), alts = altsOf(l).map(a => a.t), y = R.secs.find(x => x.sec === sec) || R.secs.find(x => x.sec.type === sec.type);
+    const top = { rap: 'wie ein Rap-Part auf Top-Niveau, mit Binnenreim oder Mehrsilber', sung: 'wie eine gesungene Zeile auf Top-Niveau, mit offenem Vokal auf dem langen Ton', shout: 'wie ein Shout auf Top-Niveau: kurz, harte Konsonanten auf den Schlägen' }[y ? y.id : 'sung'];
+    return [`Varianten: „${l.text}“`, `Schreibe die Zeile „${l.text}“ (${sec.name}, ${l.syl} Silben${l.ref != null ? `, Parallelzeile hat ${l.ref}` : ''}, Betonung ${l.pat}) in 4 Varianten um: gleiche Silbenzahl (±1) und ähnliche Betonung, damit sie auf dieselbe Melodie passt${p ? `; der Reim auf „${p.end}“ soll erhalten bleiben` : ''}; auf der letzten betonten Silbe möglichst ein offener Vokal. Varianten: 1) näher am Gefühl, aber gezeigt statt benannt, 2) konkreter, mit einem Detail aus der Welt des Songs, 3) einfacher und sangbarer, 4) mutiger, ${top}. Je ein Halbsatz, warum.${alts.length ? ` Diese Varianten gibt es schon, wiederhole sie nicht: ${alts.map(t => `„${t}“`).join(', ')}.` : ''}`, l.slot];
   }
   if (k === 'rhyme') { if (!w) return null; return [`Reime auf „${w}“`, `Finde Reime auf „${w}“ in der Sprache des Songs, gruppiert nach: reine Reime, unreine Reime und Assonanzen, mehrsilbige Reime über Wortgrenzen, überraschende Optionen. Markiere abgenutzte Klischee-Reime ausdrücklich. Danach 2 Beispielzeilen, die inhaltlich und rhythmisch in diesen Song passen.`]; }
   const hits = A.vibe.hits.filter(h => h.i != null).slice(0, 10).map(h => `„${h.t}“ (${h.where})`).join(', ') || 'nichts Auffälliges';
   return {
-    bar: ['Messlatte-Check', `Miss den Text an veröffentlichten Songs ${s.genre ? `im Genre ${G.name}` : 'im Genre, das der Text nahelegt'}. Bewerte in 5 Punkten jeweils mit Note 1–5: Hook und Wiedererkennung; Bildsprache und Eigenständigkeit; Technik (Flow, Reime, Punch, Sangbarkeit); Dramaturgie (Aufbau, Kontrast, stärkste Zeile an der richtigen Stelle); KI- und Floskel-Anteil. Pro Punkt eine konkrete Fundstelle und eine Verbesserung mit Beispielzeile. Am Ende: die eine Änderung mit der größten Wirkung.`],
+    bar: ['Messlatte-Check', `Miss den Text an veröffentlichten Songs, jeden Abschnitt an seinem Stil (Rap-Part, Gesang, Shout) und die Übergänge zwischen den Stilen. Bewerte in 5 Punkten jeweils mit Note 1–5: Hook und Wiedererkennung; Bildsprache und Eigenständigkeit; Technik (Flow, Reime, Punch, Sangbarkeit); Dramaturgie (Aufbau, Kontrast, stärkste Zeile an der richtigen Stelle); KI- und Floskel-Anteil. Pro Punkt eine konkrete Fundstelle und eine Verbesserung mit Beispielzeile. Am Ende: die eine Änderung mit der größten Wirkung.`],
     unai: ['KI-Vibe raus', `Finde die Zeilen, die generisch, floskelhaft oder nach KI klingen. Die Analyse hat markiert: ${hits}. Nimm die 4 schwächsten Zeilen. Für jede: in einem Halbsatz, warum sie generisch wirkt; eine Frage an mich, die das Spezifische aus meinem Leben herausholt; 2 Varianten in meiner Stimme, gleiche Silbenzahl (±1), Reim erhalten.`],
-    flow: ['Flow & Rhythmus', `Prüfe Flow, Rhythmus und Sangbarkeit${s.genre ? ` für ${G.name}` : ''}. Nenne die 3–5 Stellen, an denen der Rhythmus holpert (Silbenzahl gegenüber Parallelzeilen, Betonung gegen den Takt, Konsonantenhäufungen, kurze oder geschlossene Vokale auf langen Tönen, fehlende Flow-Wechsel), jeweils mit einer konkreten Alternativzeile. Berücksichtige Tempo, Takte pro Zeile und, falls vorhanden, die Struktur der Demo.`],
-    klang: ['Klang', `Prüfe den Klang des Textes${s.genre ? ` für ${G.name}` : ''}: Vokale auf betonten und langen Silben, harte Konsonanten auf den Schlägen (Screams, Shouts, Punchlines), Konsonantenhäufungen, Alliterationen, Binnenreime, Vokalketten. Nenne 3–5 konkrete Stellen mit Alternativzeile (gleiche Silbenzahl, Reim erhalten) und eine Stelle, deren Klang schon stark ist, mit Begründung.`],
+    flow: ['Flow & Rhythmus', `Prüfe Flow, Rhythmus und Sangbarkeit, jeden Abschnitt nach seinem Stil. Nenne die 3–5 Stellen, an denen der Rhythmus holpert (Silbenzahl gegenüber Parallelzeilen, Betonung gegen den Takt, Konsonantenhäufungen, kurze oder geschlossene Vokale auf langen Tönen, fehlende Flow-Wechsel), jeweils mit einer konkreten Alternativzeile. Berücksichtige Tempo, Takte pro Zeile und, falls vorhanden, die Struktur der Demo.`],
+    klang: ['Klang', `Prüfe den Klang des Textes, jeden Abschnitt nach seinem Stil: Vokale auf betonten und langen Silben, harte Konsonanten auf den Schlägen (Screams, Shouts, Punchlines), Konsonantenhäufungen, Alliterationen, Binnenreime, Vokalketten. Nenne 3–5 konkrete Stellen mit Alternativzeile (gleiche Silbenzahl, Reim erhalten) und eine Stelle, deren Klang schon stark ist, mit Begründung.`],
     feeling: ['Text gegen Musik', 'Vergleiche das Feeling des Textes mit dem der Musik (Tempo, Tonart, Energieverlauf, laute Passagen, Struktur). Wo tragen sich Text und Musik, wo arbeiten sie gegeneinander? Gib 3 konkrete Ideen, wie der Text das Feeling stärker trägt (Wortklang, Vokalfarbe, Bilder, Perspektive, Zeitform, stärkste Zeile im lautesten Teil).'],
-    hook: ['Hook-Ideen', `Entwickle 5 Hook- bzw. Refrain-Ideen, die im ${g} bestehen: je eine Titelzeile plus ein Satz, wie sie gesungen oder geschrien wirkt. Kurz, wiederholbar, offene Vokale auf langen Tönen, ein konkretes Bild statt eines Gefühlsworts. Mindestens eine Idee entwickelt eine vorhandene Zeile weiter.`],
+    hook: ['Hook-Ideen', `Entwickle 5 Hook- bzw. Refrain-Ideen, die in der Szene bestehen, gern aus verschiedenen Ecken (Pop-Hook, Trap-Hook, Clean-Refrain, Gang-Shout): je eine Titelzeile plus ein Satz, wie sie gesungen oder geschrien wirkt. Kurz, wiederholbar, offene Vokale auf langen Tönen, ein konkretes Bild statt eines Gefühlsworts. Mindestens eine Idee entwickelt eine vorhandene Zeile weiter.`],
     images: ['Bilder', 'Sammle 8–10 frische, konkrete Bilder zum Thema dieses Songs, über alle Sinne und aus der Welt, die der Text schon aufmacht: Dinge, Orte, Geräusche, Gerüche, Uhrzeiten. Keine Metaphern aus dem Baukasten. Danach 2 Beispielzeilen in Silbenzahl und Reimschema des Songs.'],
     next: ['Ich hänge fest', 'Ich hänge fest. Biete 3 unterschiedliche Richtungen an, wie der Song weitergehen kann (je 2 mögliche nächste Zeilen, passend zu Silbenzahl und Reimschema). Stelle mir danach 3 Fragen nach konkreten Erinnerungen, die mir helfen, meinen eigenen nächsten Satz zu finden.'],
     title: ['Titel-Ideen', 'Schlage 8 Songtitel vor, die aus dem Text selbst kommen oder ihn auf den Punkt bringen: kurz, merkbar, kein Pathos. Markiere die 2 stärksten und sag in einem Halbsatz, warum.'],
@@ -654,7 +660,7 @@ $('#answers').addEventListener('click', e => {
   if (b.dataset.x === 'copy') navigator.clipboard.writeText(x.a).then(() => { b.textContent = 'Kopiert'; }, () => { b.textContent = 'Kopieren nicht möglich'; });
 });
 
-/* ---------- Notizen: Schreibimpulse, je nach Genre ---------- */
+/* ---------- Notizen: Schreibimpulse aus allen Ecken der Szene ---------- */
 const IMP = {
   '': ['Steig mitten in einem Gespräch ein: Die erste Zeile ist eine Antwort.', 'Nenne drei Geräusche aus dem Raum deines Songs und bau eins in den Refrain.', 'Ersetze ein Gefühlswort durch eine Handlung, die das Gefühl zeigt.', 'Schreib eine Strophe nur mit Dingen, die man anfassen kann.', 'Erzähl dieselbe Geschichte aus der Sicht der anderen Person.', 'Welche Uhrzeit ist in deinem Song, welches Wetter, welche Jahreszeit?', 'Streich in jeder Zeile ein Wort. Was fehlt wirklich?', 'Nimm deine stärkste Zeile und mach sie zum Titel.', 'Zehn Titel in fünf Minuten, ohne zu bewerten.', 'Beschreib den Moment kurz bevor alles passiert ist.', 'Bau eine Zahl, eine Farbe und einen Straßennamen in eine Strophe.', 'Lass die Bridge das Gegenteil von dem behaupten, was der Refrain sagt.', 'Schreib eine Zeile nur aus einsilbigen Wörtern.', 'Schalte im Check auf den KI-Vibe: Welche markierte Zeile kannst du durch etwas wirklich Erlebtes ersetzen?'],
   metalcore: ['Schreib die Breakdown-Zeile zuerst: höchstens sechs Silben, die ein Raum zurückschreien kann.', 'Der cleane Refrain sagt in einem Satz, was die Screams nur andeuten.', 'Ersetz „Dämonen“ durch das, was es wirklich ist: eine Person, eine Nacht, eine Gewohnheit.', 'Schreib eine Strophe als Nachricht, die du nie abgeschickt hast.'],
@@ -665,7 +671,8 @@ const IMP = {
   pop: ['Der Titel muss im Refrain zweimal vorkommen. Wo passt er am natürlichsten?', 'Schreib einen Satz, den jemand wirklich zu dir gesagt hat, wörtlich in die erste Strophe.', 'Der Pre-Chorus fragt, der Refrain antwortet.', 'Such ein Wort mit offenem Vokal für die längste Note im Refrain.'],
 };
 let imp = Math.floor(Math.random() * 100);
-function showImp() { const L = [...(IMP[cur()?.genre] || []), ...IMP['']]; $('#impTxt').textContent = L[imp % L.length]; }
+const IMPS = Object.values(IMP).flat();
+function showImp() { $('#impTxt').textContent = IMPS[imp % IMPS.length]; }
 $('#impNext').addEventListener('click', () => { imp++; showImp(); });
 
 /* ---------- Felder, Tippmodus, Bereiche ---------- */
