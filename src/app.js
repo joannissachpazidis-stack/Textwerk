@@ -25,7 +25,7 @@ const lang = () => cur().lang || 'en';
 const SAMPLE = {
   title: 'Pick Up', lang: 'en', bpm: '146', meter: '4/4', bars: 2, key: '', mood: 'Verlust, Warten, Nacht',
   ideas: '– Das Licht auf der Veranda als Bild fürs Warten?\n– Titel-Alternative: Third in My Phone\n– Bridge ganz clean, nur zwei Zeilen?',
-  lyrics: "[Verse 1]\nYour number's still the third one in my phone\nI never had the guts to scroll that far\nYour brother sold the Honda that you drove\nI still check every parking lot for your car\n\n[Pre-Chorus]\nAnd I know, I know\nIt's four in the morning\n\n[Chorus]\nPICK UP, PICK UP\nI leave the porch light on all night\nPICK UP, PICK UP\nLike you could find your way back home\n\n[Verse 2]\nThey gave your jacket back in a plastic bag\nThe hospital smell won't wash out of the sleeve\nI wear it to the gas station, to the bank\nHoping someone stops me when I leave\n\n[Chorus]\n\n[Breakdown]\nPICK UP THE PHONE\nPICK UP THE PHONE",
+  lyrics: "[Verse 1]\nYour number's still the third one in my phone\nI never had the guts to scroll that far\nYour brother sold the Honda that you drove\nI still check every parking lot for your car\n\n[Pre-Chorus]\nAnd I know, I know\nIt's four in the morning\n\n[Chorus]\nPICK UP, PICK UP\nI leave the porch light on all night\n(ALL NIGHT)\nLike you could still pull in the drive\n(PULL IN THE DRIVE)\n\n[Verse 2]\nThey gave your jacket back in a plastic bag\nThe hospital smell won't wash out of the sleeve\nI wear it to the gas station, to the bank\nHoping someone stops me when I leave\n\n[Chorus]\n\n[Breakdown]\nPICK UP THE PHONE\nPICK UP THE PHONE",
   vars: { 'Verse 2#0': { alts: [{ t: 'They gave me back your jacket in a bag', at: 0, src: 'eigene' }] } },
 };
 const newId = () => 's' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
@@ -137,11 +137,12 @@ function marked(raw, l) {
 }
 function renderEditor() {
   if ($('#wText').hidden) return;
-  const ta = $('#lyrics'), raw = ta.value.split('\n'), byLi = new Map(A.flat.map(l => [l.li, l])), hdr = new Map(A.secs.filter(s => s.hl >= 0).map(s => [s.hl, s])), sty = new Map(R.secs.map(x => [x.sec, x]));
+  const ta = $('#lyrics'), raw = ta.value.split('\n'), byLi = new Map(A.flat.map(l => [l.li, l])), hdr = new Map(A.secs.filter(s => s.hl >= 0).map(s => [s.hl, s])), sty = new Map(R.secs.map(x => [x.sec, x])), lay = new Set(A.flat.map(l => l.lli));
   $('#bd').innerHTML = raw.map((t, li) => {
     const l = byLi.get(li), h = hdr.get(li); let inner = esc(t), g = '';
     if (h) { const c = SECC[h.type]; inner = `<span style="--c:${c != null ? `var(--r${c})` : 'var(--mut)'}">${esc(t)}</span>`; const y = sty.get(h); g = `<b class="g hd${y ? ' y-' + y.id : ''}">${y ? STYLES[y.id].name : INSTR.has(h.type) ? '' : 'Wdh.'}</b>`; }
     else if (l) { inner = marked(t, l); g = `<b class="g${l.off != null ? ' off' : ''}" style="--c:var(--r${l.g % 6})"><i>${l.syl}</i>${l.kind !== 'n' ? `<u class="${l.kind}">${esc(l.letter)}</u>` : ''}</b>`; }
+    else if (lay.has(li)) g = '<b class="g hd y-shout">Scream</b>';
     return `<div class="bl${li === caretLi ? ' cur' : ''}${h ? ' h' : ''}">${inner || '​'}${g}</div>`;
   }).join('');
   ta.scrollTop = 0; fitCheck();
@@ -184,11 +185,12 @@ function cycleStyle(name) {
 // Reimziel für die Zeile, an der gerade geschrieben wird: aus der Zeile davor im selben Abschnitt
 function targetOf(l) { const p = A.flat[l.i - 1], S = A.secs.find(s => s.lines.includes(l)); return p && S.lines.includes(p) ? nextTarget(A, p.i) : null; }
 let rWord = '';
+const VOICE = { clean: 'Clean', shout: 'Shout', both: 'Clean + Scream', rap: 'Rap' };
 function renderRadar() {
   const el = $('#radar'), li = caretLi, l = A.flat.find(x => x.li === li), h = A.secs.find(x => x.hl === li);
   const plus = `<button type="button" class="btn sm" data-rx="ins" aria-expanded="${radarX === 'ins'}">+ Abschnitt</button>`;
-  let main = '', word = '';
-  if (li < 0) main = `<p>${A.flat.length ? 'Tipp in eine Zeile: Hier stehen dann Silben, Reim und was die nächste Zeile braucht.' : 'Schreib los. Ein Abschnitt beginnt mit einer Zeile wie [Verse 1]. Geschriene Zeilen schreibst du in GROSSBUCHSTABEN.'}</p>${plus}`;
+  let main = '', word = '', layerBtn = '';
+  if (li < 0) main = `<p>${A.flat.length ? 'Tipp in eine Zeile: Hier stehen dann Silben, Reim und was die nächste Zeile braucht.' : 'Schreib los. Ein Abschnitt beginnt mit einer Zeile wie [Verse 1]. Scream gleichzeitig zur Zeile: (GROSSBUCHSTABEN IN KLAMMERN) darunter. Nur geschrien: GROSSBUCHSTABEN.'}</p>${plus}`;
   else if (l) {
     const p = partnerOf(l), e = l.kl.end, hits = l.lx.marks.filter(m => m.w), t = l.kind === 'n' ? targetOf(l) : null, aim = t && t.word && t.word !== l.end ? t.word : '';
     word = aim || l.end; const tags = [];
@@ -196,10 +198,14 @@ function renderRadar() {
     tags.push(p ? [`reimt auf „${p.end}“`, 'ok'] : l.kind === 'a' ? ['unreiner Reim', ''] : aim ? [`soll auf „${aim}“ reimen`, 'warn'] : ['noch kein Reim', '']);
     if (e) tags.push([`Endvokal ${lang() === 'en' ? `„${e.w}“` : e.v}, ${CL[e.cls]}`, e.cls === 'o' ? 'ok' : e.cls === 'c' ? 'warn' : '']);
     hits.slice(0, 2).forEach(m => tags.push([`${VCAT[m.cat]}: „${m.t}“`, 'bad']));
-    const ys = R.secs.find(x => x.sec.lines.includes(l)); if (ys && ys.id === 'mix') tags.unshift([l.caps ? 'Shout' : 'Clean', '']);
-    if (l.ad.length) tags.push([`Ad-libs: ${l.ad.join(' ')}`, '']);
+    const ys = R.secs.find(x => x.sec.lines.includes(l)), v = ys ? voiceOf(l, ys.id, ys.all) : 'clean';
+    if (ys && (ys.id === 'mix' || v === 'both')) tags.unshift([VOICE[v], '']);
+    if (l.layer.length) tags.push([`Scream: ${l.layer.join(' ')}`, '']);
+    const canLayer = ys && v !== 'rap' && v !== 'shout' && (ys.id === 'mix' || /Refrain|Chorus|Bridge/.test(ys.sec.type));
+    layerBtn = !canLayer ? '' : l.lli >= 0 ? '<button type="button" class="btn sm" data-rx="unlayer">Scream weg</button>' : !l.layer.length ? '<button type="button" class="btn sm" data-rx="layer" aria-label="Scream gleichzeitig unter diese Zeile legen">+ Scream</button>' : '';
+    const adl = l.ad.filter(w => !l.layer.includes(w)); if (adl.length) tags.push([`Ad-libs: ${adl.join(' ')}`, '']);
     main = `<span class="num${l.off != null ? ' off' : ''}"><b>${l.syl}</b>Silben</span>${tags.map(([t, c]) => `<span class="tg ${c}">${esc(t)}</span>`).join('')}
-      <span class="acts2"><button type="button" class="btn sm" data-rx="rh" aria-expanded="${radarX === 'rh'}">Reime</button><button type="button" class="btn sm" data-rx="var">Varianten</button>${plus}</span>`;
+      <span class="acts2"><button type="button" class="btn sm" data-rx="rh" aria-expanded="${radarX === 'rh'}">Reime</button><button type="button" class="btn sm" data-rx="var">Varianten</button>${layerBtn}${plus}</span>`;
   } else if (h) {
     const n = h.lines.length, avg = n ? h.lines.reduce((a, x) => a + x.syl, 0) / n : 0;
     const y = R.secs.find(x => x.sec === h);
@@ -210,7 +216,7 @@ function renderRadar() {
       word = t.word;
       main = `<p><b>Nächste Zeile</b>: ${t.syl ? `etwa ${t.syl} Silben` : ''}${t.word ? `${t.syl ? ', ' : ''}Reim auf „${esc(t.word)}“` : ''}${t.from ? ` wie in ${esc(t.from)}` : ''}</p>${t.word ? `<button type="button" class="btn sm" data-rx="rh" aria-expanded="${radarX === 'rh'}">Reime</button>` : ''}${plus}`;
     } else if (t && t.done) main = `<p><b>${esc(t.sec.name)}</b> ist so lang wie ${esc(t.from)}. Zeit für den nächsten Abschnitt.</p>${plus}`;
-    else main = `<p>${A.flat.length ? 'Leere Zeile. Hier beginnt ein neuer Abschnitt.' : 'Schreib los. Ein Abschnitt beginnt mit einer Zeile wie [Verse 1]. Geschriene Zeilen schreibst du in GROSSBUCHSTABEN.'}</p>${plus}`;
+    else main = `<p>${A.flat.length ? 'Leere Zeile. Hier beginnt ein neuer Abschnitt.' : 'Schreib los. Ein Abschnitt beginnt mit einer Zeile wie [Verse 1]. Scream gleichzeitig zur Zeile: (GROSSBUCHSTABEN IN KLAMMERN) darunter. Nur geschrien: GROSSBUCHSTABEN.'}</p>${plus}`;
   }
   const x = radarX === 'ins' ? `<div class="rx">${sectionNames().map(n => `<button type="button" class="ins" data-ins="${esc(n)}">+ ${esc(n)}</button>`).join('')}</div>`
     : radarX === 'rh' ? `<div class="rx">${rhymeChips(word)}${sampleFn && word ? `<button type="button" class="btn sm" data-rx="coachrh">Coach: Reime auf „${esc(word)}“</button>` : ''}</div>` : '';
@@ -226,8 +232,16 @@ $('#radar').addEventListener('click', e => {
   if (k === 'ins' || k === 'rh') { radarX = radarX === k ? '' : k; renderRadar(); return; }
   if (k === 'sty') { const h = A.secs.find(x => x.hl === caretLi); if (h) cycleStyle(h.name); renderRadar(); return; }
   if (k === 'var' && l) { selLine = l.i; renderFlow(); setTab('flow'); requestAnimationFrame(() => document.querySelector(`.ln[data-i="${l.i}"]`)?.scrollIntoView({ block: 'center' })); return; }
+  if (k === 'layer' && l) { setLine(l.li + 1, `(${l.text.replace(/\([^)]*\)/g, '').replace(/\s+/g, ' ').trim().toLocaleUpperCase(lang() === 'de' ? 'de-DE' : 'en-US')})`, l.li); return; }
+  if (k === 'unlayer' && l && l.lli >= 0) { setLine(l.lli, null, l.li); return; }
   if (k === 'coachrh' && rWord) { $('#rhymeWord').value = rWord; setTab('coach'); ask('rhyme'); }
 });
+// Zeile einfügen (text) oder löschen (null); der Cursor bleibt am Ende der Zeile, an der geschrieben wird
+function setLine(at, text, keep) {
+  const ta = $('#lyrics'), L = ta.value.split('\n');
+  if (text == null) L.splice(at, 1); else L.splice(at, 0, text);
+  ta.value = L.join('\n'); const c = L.slice(0, keep + 1).join('\n').length; ta.setSelectionRange(c, c); ta.dispatchEvent(new Event('input')); caretLi = -2; onCaret();
+}
 function insertAtCaret(text) {
   const ta = $('#lyrics'), a = ta.selectionStart, b = ta.selectionEnd, v = ta.value, pre = v.slice(0, a);
   const ins = (pre && !/[\s(]$/.test(pre) ? ' ' : '') + text; ta.value = pre + ins + v.slice(b); ta.setSelectionRange(a + ins.length, a + ins.length); ta.dispatchEvent(new Event('input'));
@@ -368,7 +382,7 @@ function critRow(c) {
 function renderCheck() {
   if (!A.flat.length) { $('#styles').innerHTML = ''; $('#board').innerHTML = '<div class="empty" style="margin-top:16px">Sobald Text da ist, misst Textwerk ihn hier an der Szene.</div>'; $('#vibe').innerHTML = ''; return; }
   $('#styles').innerHTML = R.secs.length ? `<div class="sth"><h3>Stile im Song</h3><span>Tippen wechselt den Stil</span></div><div class="stys">${R.secs.map(x => `<button type="button" class="sty y-${x.id}" data-sty="${esc(x.sec.name)}" aria-label="${esc(x.sec.name)}: ${STYLES[x.id].name}, ${esc(styleNote(x))}. Tippen wechselt den Stil."><b>${esc(x.sec.name)}</b><span>${STYLES[x.id].name}</span><small>${esc(styleNote(x))}</small></button>`).join('')}</div>` : '';
-  $('#board').innerHTML = `<div class="score"><div class="big"><b>${R.ok}</b><span>von ${R.total}</span></div><div><h3>Messlatte</h3><p>Jeder Abschnitt zählt nach seinem Stil: Cleans und gemischte Refrains wie im Modern Metalcore und Pop, Shouts wie im Metalcore, Hardcore und Deathcore, Rap-Parts wie im Rap und Trap. Zeilen in GROSSBUCHSTABEN zählen als Shout. Bildsprache und KI-Vibe gelten überall.</p><p class="refs">Zum Vergleich: ${esc(REFS)}</p></div></div>
+  $('#board').innerHTML = `<div class="score"><div class="big"><b>${R.ok}</b><span>von ${R.total}</span></div><div><h3>Messlatte</h3><p>Jeder Abschnitt zählt nach seinem Stil: Cleans und gemischte Refrains wie im Modern Metalcore und Pop, Shouts wie im Metalcore, Hardcore und Deathcore, Rap-Parts wie im Rap und Trap. Zeilen in GROSSBUCHSTABEN zählen als Shout, (GROSSBUCHSTABEN in Klammern) unter einer Zeile als Scream gleichzeitig. Bildsprache und KI-Vibe gelten überall.</p><p class="refs">Zum Vergleich: ${esc(REFS)}</p></div></div>
   <div class="meters">${R.crit.map(critRow).join('')}</div>`;
   const V = A.vibe, order = ['phr', 'ai', 'pers', 'rhy', 'sim', 'mild', 'emo'], groups = order.map(c => [c, V.hits.filter(h => h.cat === c)]).filter(g => g[1].length);
   const sum = { niedrig: 'Klingt nach dir. Keine Häufung von Floskeln oder KI-typischen Wörtern.', mittel: 'Ein paar Stellen klingen nach Baukasten. Die Fragen unten holen Details heraus, die nur du kennst.', hoch: 'Der Text klingt generisch. Nimm dir die markierten Zeilen einzeln vor: Was hast du wirklich gesehen, gesagt, getan?' }[V.level];
@@ -542,8 +556,8 @@ function context() {
     o += `Audio-Analyse der Demo: ca. ${a.bpm} BPM, ${a.keyName}, Länge ${fmt(a.dur)}, Dynamik-Spanne ${a.range} dB, laute Passagen ${(a.segs || []).map(([x, y]) => fmt(x) + '–' + fmt(y)).join(', ') || '–'}, Feeling-Schätzung: ${a.feeling}\n`;
     if (a.struct) { const names = numbered(a.struct), map = alignSections(textSecs(), a.struct), T = textSecs(); o += 'Struktur der Demo: ' + a.struct.map((g, i) => `${names[i]} ${fmt(g.a)}–${fmt(g.b)} (${barsOf(g, a)} Takte${map[i] >= 0 ? `, Text: ${T[map[i]].name}` : ''})`).join(' · ') + '\n'; }
   }
-  o += '\nTEXT mit automatischer Analyse (Silben, Reimgruppe, Betonung x/X, Endvokal; alles geschätzt; Text in Klammern = Ad-lib; Zeilen in GROSSBUCHSTABEN = Shout/Scream, sonst clean gesungen bzw. gerappt):\n';
-  A.secs.forEach(sec => { const y = sty.get(sec); o += `[${sec.name}]${y ? `   (Stil: ${STYLES[y.id].long})` : ''}\n`; if (!sec.lines.length) o += '(Wiederholung)\n'; sec.lines.forEach(l => { const e = l.kl.end; o += `${l.text}   (${l.syl} S., ${l.letter}, ${l.pat}${e ? `, Endvokal ${s.lang === 'en' ? `in „${e.w}“` : e.v} ${CL[e.cls]}` : ''}${l.kl.clus.length ? ', Konsonantenhäufung: ' + l.kl.clus.join('; ') : ''})\n`; }); });
+  o += '\nTEXT mit automatischer Analyse (Silben, Reimgruppe, Betonung x/X, Endvokal; alles geschätzt; Text in Klammern = Ad-lib; Zeilen in GROSSBUCHSTABEN = nur Shout/Scream; „Scream gleichzeitig“ = Scream-Layer unter der Clean-Zeile, im Lyric-Sheet als (GROSSBUCHSTABEN IN KLAMMERN) darunter; sonst clean gesungen bzw. gerappt):\n';
+  A.secs.forEach(sec => { const y = sty.get(sec); o += `[${sec.name}]${y ? `   (Stil: ${STYLES[y.id].long}${y.id === 'mix' && y.all ? ', alle Clean-Zeilen mit Scream gleichzeitig' : ''})` : ''}\n`; if (!sec.lines.length) o += '(Wiederholung)\n'; sec.lines.forEach(l => { const e = l.kl.end; o += `${l.text}   (${l.syl} S., ${l.letter}, ${l.pat}${e ? `, Endvokal ${s.lang === 'en' ? `in „${e.w}“` : e.v} ${CL[e.cls]}` : ''}${y && y.id === 'mix' ? `, ${VOICE[voiceOf(l, y.id, y.all)]}` : ''}${l.layer.length ? `, Scream gleichzeitig: „${l.layer.join(' ')}“` : ''}${l.kl.clus.length ? ', Konsonantenhäufung: ' + l.kl.clus.join('; ') : ''})\n`; }); });
   if (!A.flat.length) o += '(noch kein Text)\n';
   const W = [...A.warn, ...A.kwarn]; if (W.length) o += '\nAuffälligkeiten laut Analyse:\n' + W.map(w => '- ' + w.t).join('\n') + '\n';
   if (R.total) o += `\nMESSLATTE (automatisch, jeder Abschnitt nach seinem Stil, ${R.ok} von ${R.total} auf Niveau):\n` + R.crit.map(c => `- ${c.name}${c.scope ? ` (${c.scope})` : ''}: ${c.val} → ${ST[c.st]}`).join('\n') + '\n';
@@ -564,11 +578,11 @@ function rules() {
     + `MASSSTAB DER SZENE:\n${SCENE}\nOrientierung für Haltung und Technik: ${REFS}.\n\n` + ANTI;
 }
 const IDEAS = {
-  wide: 'Breiter Refrain', split: 'Clean/Shout aufteilen', breakdown: 'Breakdown-Zeilen', gang: 'Gang-Shouts', imagery: 'Drastische Bilder', multis: 'Mehrsilber-Ketten', adlib: 'Hook und Ad-libs', prechorus: 'Pre-Chorus',
+  wide: 'Breiter Refrain', layer: 'Scream-Layer', breakdown: 'Breakdown-Zeilen', gang: 'Gang-Shouts', imagery: 'Drastische Bilder', multis: 'Mehrsilber-Ketten', adlib: 'Hook und Ad-libs', prechorus: 'Pre-Chorus',
   hook: 'Hook-Ideen', images: 'Bilder', next: 'Ich hänge fest', title: 'Titel-Ideen',
 };
 // Werkzeuge aus der Szene, je Stil. Passende zuerst und hervorgehoben, die anderen bleiben erreichbar, weil Genres hier gemischt werden.
-const STYLE_IDEAS = { rap: ['multis', 'adlib'], sung: ['wide', 'prechorus'], mix: ['wide', 'split'], shout: ['breakdown', 'gang', 'imagery'] };
+const STYLE_IDEAS = { rap: ['multis', 'adlib'], sung: ['wide', 'prechorus'], mix: ['wide', 'layer'], shout: ['breakdown', 'gang', 'imagery'] };
 function renderIdeaActs() {
   const have = new Set((R ? R.secs : []).map(x => x.id)), hot = [...new Set(STYLE_IDS.filter(id => have.has(id)).flatMap(id => STYLE_IDEAS[id]))];
   const rest = [...new Set(Object.values(STYLE_IDEAS).flat())].filter(k => !hot.includes(k));
@@ -579,9 +593,9 @@ function task(k) {
   const s = cur(), l = A.flat[+$('#lineSel').value], w = $('#rhymeWord').value.trim();
   if (k === 'rewrite') {
     if (!l) return null; const sec = A.secs.find(q => q.lines.includes(l)), p = partnerOf(l), alts = altsOf(l).map(a => a.t), y = R.secs.find(x => x.sec === sec) || R.secs.find(x => x.sec.type === sec.type);
-    const v = voiceOf(l, y ? y.id : 'sung'), top = { rap: 'wie ein Rap-Part auf Top-Niveau, mit Binnenreim oder Mehrsilber', clean: 'wie ein breiter Clean-Refrain im Modern Metalcore: wenige Silben, gebunden singbar, offener Vokal auf dem langen Ton', shout: 'wie ein Shout auf Top-Niveau: kurz, harte Konsonanten auf den Schlägen, in GROSSBUCHSTABEN' }[v];
+    const v = voiceOf(l, y ? y.id : 'sung', y && y.all), top = { rap: 'wie ein Rap-Part auf Top-Niveau, mit Binnenreim oder Mehrsilber', clean: 'wie ein breiter Clean-Refrain im Modern Metalcore: wenige Silben, gebunden singbar, offener Vokal auf dem langen Ton', both: 'wie ein breiter Refrain im Modern Metalcore, clean gesungen und gleichzeitig geschrien: wenige Silben, ein offener Vokal auf dem langen Ton, der beide Stimmen trägt', shout: 'wie ein Shout auf Top-Niveau: kurz, harte Konsonanten auf den Schlägen, in GROSSBUCHSTABEN' }[v];
     const end = v === 'shout' ? 'harte Konsonanten auf den Schlägen, die Zeile bleibt in GROSSBUCHSTABEN' : v === 'rap' ? 'Binnenreime willkommen' : 'auf der letzten betonten Silbe möglichst ein offener Vokal (go, night, stay, far), den man lange halten kann';
-    return [`Varianten: „${l.text}“`, `Schreibe die Zeile „${l.text}“ (${sec.name}, ${l.syl} Silben${l.ref != null ? `, Parallelzeile hat ${l.ref}` : ''}, Betonung ${l.pat}) in 4 Varianten um${v === 'clean' ? ' (gesungen, clean)' : v === 'shout' ? ' (geschrien)' : ''}: gleiche Silbenzahl (±1) und ähnliche Betonung, damit sie auf dieselbe Melodie passt${p ? `; der Reim auf „${p.end}“ soll erhalten bleiben` : ''}; ${end}. Varianten: 1) näher am Gefühl, aber gezeigt statt benannt, 2) konkreter, mit einem Detail aus der Welt des Songs, 3) einfacher und sangbarer, 4) mutiger, ${top}. Je ein Halbsatz, warum.${alts.length ? ` Diese Varianten gibt es schon, wiederhole sie nicht: ${alts.map(t => `„${t}“`).join(', ')}.` : ''}`, l.slot];
+    return [`Varianten: „${l.text}“`, `Schreibe die Zeile „${l.text}“ (${sec.name}, ${l.syl} Silben${l.ref != null ? `, Parallelzeile hat ${l.ref}` : ''}, Betonung ${l.pat}) in 4 Varianten um${v === 'clean' ? ' (gesungen, clean)' : v === 'shout' ? ' (geschrien)' : v === 'both' ? ` (clean gesungen, gleichzeitig läuft ein Scream${l.layer.length ? ` „${l.layer.join(' ')}“` : ''} mit; schreib zu jeder Variante den passenden Scream als (GROSSBUCHSTABEN IN KLAMMERN) darunter, höchstens so viele Silben wie die Zeile)` : ''}: gleiche Silbenzahl (±1) und ähnliche Betonung, damit sie auf dieselbe Melodie passt${p ? `; der Reim auf „${p.end}“ soll erhalten bleiben` : ''}; ${end}. Varianten: 1) näher am Gefühl, aber gezeigt statt benannt, 2) konkreter, mit einem Detail aus der Welt des Songs, 3) einfacher und sangbarer, 4) mutiger, ${top}. Je ein Halbsatz, warum.${alts.length ? ` Diese Varianten gibt es schon, wiederhole sie nicht: ${alts.map(t => `„${t}“`).join(', ')}.` : ''}`, l.slot];
   }
   if (k === 'rhyme') { if (!w) return null; return [`Reime auf „${w}“`, `Finde Reime auf „${w}“ in der Sprache des Songs, gruppiert nach: reine Reime, unreine Reime und Assonanzen, mehrsilbige Reime über Wortgrenzen, überraschende Optionen. Markiere abgenutzte Klischee-Reime ausdrücklich. Danach 2 Beispielzeilen, die inhaltlich und rhythmisch in diesen Song passen.`]; }
   const hits = A.vibe.hits.filter(h => h.i != null).slice(0, 10).map(h => `„${h.t}“ (${h.where})`).join(', ') || 'nichts Auffälliges';
@@ -591,12 +605,12 @@ function task(k) {
     flow: ['Flow & Rhythmus', `Prüfe Flow, Rhythmus und Sangbarkeit, jeden Abschnitt nach seinem Stil. Nenne die 3–5 Stellen, an denen der Rhythmus holpert (Silbenzahl gegenüber Parallelzeilen, Betonung gegen den Takt, Konsonantenhäufungen, kurze oder geschlossene Vokale auf langen Tönen, fehlende Flow-Wechsel), jeweils mit einer konkreten Alternativzeile. Berücksichtige Tempo, Takte pro Zeile und, falls vorhanden, die Struktur der Demo.`],
     klang: ['Klang', `Prüfe den Klang des Textes, jeden Abschnitt nach seinem Stil: Vokale auf betonten und langen Silben, harte Konsonanten auf den Schlägen (Screams, Shouts, Punchlines), Konsonantenhäufungen, Alliterationen, Binnenreime, Vokalketten. Nenne 3–5 konkrete Stellen mit Alternativzeile (gleiche Silbenzahl, Reim erhalten) und eine Stelle, deren Klang schon stark ist, mit Begründung.`],
     feeling: ['Text gegen Musik', 'Vergleiche das Feeling des Textes mit dem der Musik (Tempo, Tonart, Energieverlauf, laute Passagen, Struktur). Wo tragen sich Text und Musik, wo arbeiten sie gegeneinander? Gib 3 konkrete Ideen, wie der Text das Feeling stärker trägt (Wortklang, Vokalfarbe, Bilder, Perspektive, Zeitform, stärkste Zeile im lautesten Teil).'],
-    hook: ['Hook-Ideen', `Entwickle 5 Hook- bzw. Refrain-Ideen, die in der Szene bestehen, mit Schwerpunkt Modern Metalcore: breite, melodische Refrains, gern clean mit Shouts als Akzent oder im Wechsel, mindestens eine nur clean, dazu eine Idee aus einer anderen Ecke (Pop-Hook, Trap-Hook, Gang-Shout). Je die Refrainzeilen (Shouts in GROSSBUCHSTABEN) plus ein Satz, wie sie wirken. Wenige Silben pro Clean-Zeile, offene Vokale auf langen Tönen, ein konkretes Bild statt eines Gefühlsworts. Mindestens eine Idee entwickelt eine vorhandene Zeile weiter.`],
+    hook: ['Hook-Ideen', `Entwickle 5 Hook- bzw. Refrain-Ideen, die in der Szene bestehen, mit Schwerpunkt Modern Metalcore: breite, melodische Refrains, meist mit Clean und Scream gleichzeitig, ab und zu ein Wechsel als Akzent, mindestens eine nur clean, dazu eine Idee aus einer anderen Ecke (Pop-Hook, Trap-Hook, Gang-Shout). Je die Refrainzeilen (Scream gleichzeitig als (GROSSBUCHSTABEN IN KLAMMERN) unter der Clean-Zeile, nur geschrien in GROSSBUCHSTABEN) plus ein Satz, wie sie wirken. Wenige Silben pro Clean-Zeile, offene Vokale auf langen Tönen, ein konkretes Bild statt eines Gefühlsworts. Mindestens eine Idee entwickelt eine vorhandene Zeile weiter.`],
     images: ['Bilder', 'Sammle 8–10 frische, konkrete Bilder zum Thema dieses Songs, über alle Sinne und aus der Welt, die der Text schon aufmacht: Dinge, Orte, Geräusche, Gerüche, Uhrzeiten. Keine Metaphern aus dem Baukasten. Danach 2 Beispielzeilen in Silbenzahl und Reimschema des Songs.'],
     next: ['Ich hänge fest', 'Ich hänge fest. Biete 3 unterschiedliche Richtungen an, wie der Song weitergehen kann (je 2 mögliche nächste Zeilen, passend zu Silbenzahl und Reimschema). Stelle mir danach 3 Fragen nach konkreten Erinnerungen, die mir helfen, meinen eigenen nächsten Satz zu finden.'],
     title: ['Titel-Ideen', 'Schlage 8 Songtitel vor, die aus dem Text selbst kommen oder ihn auf den Punkt bringen: kurz, merkbar, kein Pathos. Markiere die 2 stärksten und sag in einem Halbsatz, warum.'],
-    wide: ['Breiter Refrain', `Mach den Refrain breiter und melodischer, wie im Modern Metalcore (Make Them Suffer, Landmarks, Sleep Token, Bad Omens). Prüfe jede Clean-Zeile: Silben pro Zeile (Ziel etwa 5–8, damit lange Töne Platz haben), offene Vokale auf den langen Tönen (go, night, stay, far, home, alone statt it, this, will), Konsonantenhäufungen, die das Legato brechen. Gib 2 Fassungen des ganzen Refrains: eine nur clean, eine mit Shouts als Akzent (Shouts in GROSSBUCHSTABEN). Reim und Kernbild bleiben erhalten.`],
-    split: ['Clean/Shout aufteilen', `Teile den Refrain bzw. die gemischten Abschnitte neu zwischen Clean und Shout auf, wie im Modern Metalcore. Regeln: Shouts kurz und hart (2–6 Silben, Plosive auf den Schlägen), als Ruf, Antwort, Echo oder Einwurf zwischen den Clean-Zeilen; Cleans tragen Melodie und Bild, breit und gebunden; nicht beide Stimmen gleichzeitig mit vielen Wörtern. Zeig 2 Aufteilungen (Shouts in GROSSBUCHSTABEN, Cleans normal) und sag je in einem Satz, wo die Energie hingeht.`],
+    wide: ['Breiter Refrain', `Mach den Refrain breiter und melodischer, wie im Modern Metalcore (Make Them Suffer, Landmarks, Sleep Token, Bad Omens). Prüfe jede Clean-Zeile: Silben pro Zeile (Ziel etwa 5–8, damit lange Töne Platz haben), offene Vokale auf den langen Tönen (go, night, stay, far, home, alone statt it, this, will), Konsonantenhäufungen, die das Legato brechen. Gib 2 Fassungen des ganzen Refrains: eine nur clean, eine mit Scream gleichzeitig unter den stärksten Zeilen (als (GROSSBUCHSTABEN IN KLAMMERN) direkt unter der Clean-Zeile) und höchstens einem Wechsel als Akzent. Reim und Kernbild bleiben erhalten.`],
+    layer: ['Scream-Layer', `Plane für den Refrain und die Clean + Shout-Abschnitte, wo der Scream gleichzeitig mit der Clean-Melodie läuft, wie im Modern Metalcore (Make Them Suffer, Bad Omens, Landmarks): Der Layer soll den Refrain größer und breiter machen. Für jede Zeile eine Wahl: Scream doppelt die ganze Zeile, nur das Zeilenende, eine eigene kurze Scream-Zeile darunter (höchstens so viele Silben wie die Clean-Zeile) oder clean allein. Höchstens ein Wechsel (Zeile nur geschrien) als Akzent. Achte darauf, dass dort, wo beide Stimmen laufen, offene Vokale auf den langen Tönen liegen. Gib 2 Fassungen im Lyric-Sheet-Format: Clean-Zeilen normal, Scream gleichzeitig als (GROSSBUCHSTABEN IN KLAMMERN) direkt darunter, nur geschrien in GROSSBUCHSTABEN. Sag je in einem Satz, wo der Refrain am breitesten wird.`],
     breakdown: ['Breakdown-Zeilen', 'Schreib 6 Callout-Zeilen für einen Breakdown aus der Welt dieses Songs: höchstens 6 Silben, harte Konsonanten auf den Schlägen, zitierbar, ohne Genre-Klischees wie Dämonen, Asche oder Ketten. Markiere die 2 stärksten und sag, wo im Song sie sitzen sollten.'],
     gang: ['Gang-Shouts', 'Schreib 6 Gang-Shouts mit 2–6 Silben aus dem Thema dieses Songs, die ein ganzer Raum mitbrüllen kann. Direkt, ohne Metaphern, ohne Floskeln wie „never back down“. Markiere die 2 stärksten und schlag vor, welche Zeile davor eine einzelne Stimme schreit.'],
     imagery: ['Brutale Bilder', 'Sammle 8 drastische, körperliche und präzise Bilder (Anatomie, Verfall, Material, Ort) für das Thema dieses Songs, die abstrakte Finsternis ersetzen. Zu jedem ein Beispiel als Zeile mit harten Konsonanten, passend zur Silbenzahl der Strophen.'],
@@ -667,7 +681,7 @@ $('#answers').addEventListener('click', e => {
 /* ---------- Notizen: Schreibimpulse aus allen Ecken der Szene ---------- */
 const IMP = {
   '': ['Steig mitten in einem Gespräch ein: Die erste Zeile ist eine Antwort.', 'Nenne drei Geräusche aus dem Raum deines Songs und bau eins in den Refrain.', 'Ersetze ein Gefühlswort durch eine Handlung, die das Gefühl zeigt.', 'Schreib eine Strophe nur mit Dingen, die man anfassen kann.', 'Erzähl dieselbe Geschichte aus der Sicht der anderen Person.', 'Welche Uhrzeit ist in deinem Song, welches Wetter, welche Jahreszeit?', 'Streich in jeder Zeile ein Wort. Was fehlt wirklich?', 'Nimm deine stärkste Zeile und mach sie zum Titel.', 'Zehn Titel in fünf Minuten, ohne zu bewerten.', 'Beschreib den Moment kurz bevor alles passiert ist.', 'Bau eine Zahl, eine Farbe und einen Straßennamen in eine Strophe.', 'Lass die Bridge das Gegenteil von dem behaupten, was der Refrain sagt.', 'Schreib eine Zeile nur aus einsilbigen Wörtern.', 'Schalte im Check auf den KI-Vibe: Welche markierte Zeile kannst du durch etwas wirklich Erlebtes ersetzen?'],
-  metalcore: ['Schreib die Breakdown-Zeile zuerst: höchstens sechs Silben, die ein Raum zurückschreien kann.', 'Refrain-Test: Sing jede Clean-Zeile auf einem einzigen Ton. Wo bleibt dir die Luft weg, wo stolpert die Zunge?', 'Gib dem Refrain ein Wort, das du vier Takte lang halten kannst: go, home, alone, night, stay.', 'Lass den Shout im Refrain nur antworten: zwei Wörter nach jeder Clean-Zeile.', 'Schreib den Refrain einmal nur clean. Fehlt etwas? Dann gehört dort ein Shout hin.', 'Die Bridge flüstert fast, damit der letzte Refrain explodiert. Welche Zeile ist leise am stärksten?', 'Der cleane Refrain sagt in einem Satz, was die Screams nur andeuten.', 'Ersetz „Dämonen“ durch das, was es wirklich ist: eine Person, eine Nacht, eine Gewohnheit.', 'Schreib eine Strophe als Nachricht, die du nie abgeschickt hast.'],
+  metalcore: ['Schreib die Breakdown-Zeile zuerst: höchstens sechs Silben, die ein Raum zurückschreien kann.', 'Refrain-Test: Sing jede Clean-Zeile auf einem einzigen Ton. Wo bleibt dir die Luft weg, wo stolpert die Zunge?', 'Gib dem Refrain ein Wort, das du vier Takte lang halten kannst: go, home, alone, night, stay.', 'Leg einen Scream gleichzeitig unter die Zeile mit dem längsten offenen Vokal. Wird der Refrain dadurch breiter?', 'Schreib den Refrain einmal nur clean. Wo fehlt Druck? Dort läuft der Scream mit.', 'Ein einziger Wechsel als Akzent: Welche Refrainzeile wirkt allein geschrien am stärksten?', 'Die Bridge flüstert fast, damit der letzte Refrain explodiert. Welche Zeile ist leise am stärksten?', 'Der cleane Refrain sagt in einem Satz, was die Screams nur andeuten.', 'Ersetz „Dämonen“ durch das, was es wirklich ist: eine Person, eine Nacht, eine Gewohnheit.', 'Schreib eine Strophe als Nachricht, die du nie abgeschickt hast.'],
   hardcore: ['Eine Ansage in fünf Wörtern. Kein Bild, nur Haltung.', 'Wen sprichst du an? Schreib die Strophe direkt an diese Person.', 'Der Gang-Shout: zwei Wörter, die jeder im Raum kennt.', 'Worüber bist du konkret wütend? Ein Name, eine Straße, ein Datum.'],
   deathcore: ['Beschreib ein Gefühl nur mit Material: Rost, Knochen, Beton, Draht.', 'Ein Bild aus der Anatomie für etwas, das in dir passiert.', 'Schreib eine Zeile nur aus Wörtern mit k, t und p.', 'Der Breakdown bekommt eine einzige Zeile. Welche würde wehtun?'],
   trap: ['Ein Hook aus drei Wörtern. Wiederhol ihn viermal, ändere beim vierten Mal eins.', 'Ein Detail, das nur aus deinem Viertel stammen kann: Straße, Laden, Name.', 'Plan einen Flow-Wechsel: Zeile 5 in Triolen, Zeile 6 fast leer.', 'Welches Ad-lib passt nur zu dir?'],

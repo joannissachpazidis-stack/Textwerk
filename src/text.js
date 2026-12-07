@@ -60,6 +60,9 @@ export function secType(n) {
 export const INSTR = new Set(['Intro', 'Outro', 'Solo']);
 
 /** Eine Zeile zerlegen. Text in (Klammern) gilt als Ad-lib/Backing und zählt nicht zu Silben, Betonung und Reim. Eine Zeile in GROSSBUCHSTABEN gilt als Shout (caps). */
+const isCaps = t => /\p{Lu}[^]*\p{Lu}/u.test(t) && !/\p{Ll}/u.test(t);
+/** Silben einer Scream-Layer-Zeile */
+export const layerSyl = (l, lang) => l.layer.reduce((s, w) => s + syl(w, lang), 0);
 export function mkLine(text, li, lang) {
   const toks = [], ad = []; let depth = 0;
   for (const m of text.matchAll(/[\p{L}\p{N}'’-]+|[()]/gu)) {
@@ -69,8 +72,10 @@ export function mkLine(text, li, lang) {
   }
   const words = toks.map(({ w, at }) => { const n = syl(w, lang); return { w, at, n, st: stress(w, n, lang) }; });
   const end = toks.length ? toks[toks.length - 1].w : ''; const key = end ? rhymeKey(end, lang) : null;
-  const plain = text.replace(/\([^)]*\)/g, ''), caps = /\p{Lu}[^]*\p{Lu}/u.test(plain) && !/\p{Ll}/u.test(plain); // GROSSBUCHSTABEN = geschrien
-  return { text, li, words, ad, caps, syl: words.reduce((s, x) => s + x.n, 0), end, key, vk: vowels(key, lang), pat: words.flatMap(x => x.st).map(v => (v ? 'X' : 'x')).join(''), letter: 'x', kind: 'n', g: 0 };
+  const plain = text.replace(/\([^)]*\)/g, ''), caps = isCaps(plain); // GROSSBUCHSTABEN = geschrien
+  // (GROSSBUCHSTABEN in Klammern) = Scream gleichzeitig zur Zeile, als Layer unter der Clean-Melodie
+  const layer = [...text.matchAll(/\(([^)]*)\)/g)].filter(m => isCaps(m[1])).flatMap(m => m[1].match(/[\p{L}\p{N}'’-]+/gu) || []).filter(w => /[\p{L}\p{N}]/u.test(w));
+  return { text, li, words, ad, caps, layer, lli: -1, syl: words.reduce((s, x) => s + x.n, 0), end, key, vk: vowels(key, lang), pat: words.flatMap(x => x.st).map(v => (v ? 'X' : 'x')).join(''), letter: 'x', kind: 'n', g: 0 };
 }
 
 export function parse(text, lang) {
@@ -80,7 +85,7 @@ export function parse(text, lang) {
     if (h) { cur = { name: h[1].trim(), type: secType(h[1]), lines: [], hl: li }; secs.push(cur); return; }
     if (!t) { if (cur && cur.lines.length) cur = null; return; }
     const l = mkLine(t, li, lang);
-    if (!l.words.length) { const p = cur && cur.lines[cur.lines.length - 1]; if (p) p.ad.push(...l.ad); return; } // reine Ad-lib-Zeile
+    if (!l.words.length) { const p = cur && cur.lines[cur.lines.length - 1]; if (p) { p.ad.push(...l.ad); if (l.layer.length) { p.layer.push(...l.layer); p.lli = li; } } return; } // reine Ad-lib-Zeile, (GROSSBUCHSTABEN) = Scream-Layer
     if (!cur) { auto++; cur = { name: 'Teil ' + auto, type: 'Teil ' + auto, lines: [], hl: -1 }; secs.push(cur); }
     cur.lines.push(l);
   });
@@ -482,8 +487,8 @@ export const STYLES = {
     tips: { sparse: 'Sehr luftig. Gut für lange Töne, aber Strophen dürfen mehr erzählen.', dense: 'Zu dicht zum Singen. Zeilen kürzen, Raum für die Melodie lassen.' },
   },
   mix: {
-    name: 'Clean + Shout', long: 'Clean und Shout gemischt', from: 'Modern Metalcore', dens: [0.4, 2.2], hookMax: 10,
-    tips: { sparse: 'Sehr luftig, auch für einen breiten Refrain. Eine Shout-Zeile mehr oder längere Clean-Zeilen füllen den Raum.', dense: 'Zu dicht für einen breiten Refrain. Cleans brauchen lange Töne, Shouts kurze Ansagen.' },
+    name: 'Clean + Shout', long: 'Clean und Scream, meist gleichzeitig', from: 'Modern Metalcore', dens: [0.4, 2.2], hookMax: 10,
+    tips: { sparse: 'Sehr luftig, auch für einen breiten Refrain. Längere Clean-Zeilen oder ein Scream-Akzent füllen den Raum.', dense: 'Zu dicht für einen breiten Refrain. Wo Scream und Clean gleichzeitig laufen, brauchen beide lange Töne.' },
   },
   shout: {
     name: 'Shout', long: 'Shout oder Scream', from: 'Metalcore, Hardcore und Deathcore', dens: [0.4, 3], hookMax: 8, // Breakdowns dürfen leer sein
@@ -491,8 +496,12 @@ export const STYLES = {
   },
 };
 export const STYLE_IDS = ['rap', 'sung', 'mix', 'shout'];
-/** Stimme einer Zeile im Stil ihres Abschnitts: 'rap', 'clean' oder 'shout'. Im gemischten Abschnitt entscheiden die GROSSBUCHSTABEN. */
-export const voiceOf = (l, id) => (id === 'mix' ? (l.caps ? 'shout' : 'clean') : id === 'sung' ? 'clean' : id);
+/**
+ * Stimme einer Zeile im Stil ihres Abschnitts: 'rap', 'clean', 'shout' oder 'both' (Clean und Scream gleichzeitig).
+ * Die Schreibweise entscheidet: GROSSBUCHSTABEN = nur Shout, (GROSSBUCHSTABEN in Klammern) = Scream-Layer zur Zeile.
+ * all: Im Abschnitt laufen alle Clean-Zeilen mit Scream (Überschrift wie [Chorus layered], oder Clean + Shout ohne Markierung).
+ */
+export const voiceOf = (l, id, all) => (id === 'rap' || id === 'shout' ? id : l.caps ? 'shout' : l.layer.length || (id === 'mix' && all) ? 'both' : 'clean');
 export const REFS = 'Make Them Suffer, Landmarks, Sleep Token, Bad Omens, Architects, Spiritbox, Polaris, Knocked Loose, Lorna Shore, Travis Scott, Kendrick Lamar, Olivia Rodrigo';
 export const SECTIONS = {
   en: ['Verse', 'Pre-Chorus', 'Chorus', 'Post-Chorus', 'Bridge', 'Breakdown', 'Part', 'Hook', 'Intro', 'Outro'],
@@ -500,29 +509,36 @@ export const SECTIONS = {
 };
 /** Maßstab für den Coach: Schwerpunkt Modern Metalcore, dazu alle sechs Genres nach Stil sortiert. */
 export const SCENE = 'SCHWERPUNKT: Der Songwriter schreibt vor allem Modern Metalcore, meist auf Englisch. Orientierung: Make Them Suffer, Landmarks, Sleep Token, Bad Omens. Er mischt Genres bewusst (Hardcore, Deathcore, Trap, Rap, Pop). Miss jeden Abschnitt am Handwerk seines Stils (steht im Kontext bei jedem Abschnitt) und am Niveau veröffentlichter Songs.\n'
-  + '- Refrains: oft Shouts und Cleans gemischt, manchmal ganz clean, immer breit und melodisch. Clean-Zeilen mit wenigen Silben auf langen Tönen, haltbaren offenen Vokalen auf den betonten Silben und am Zeilenende (go, home, alone, night, stay, far), Legato statt Konsonantenstau, Wiederholung mit kleiner Variation. Shouts im Refrain sind kurz, hart und zitierbar und setzen den Akzent vor oder zwischen den Cleans (Call-and-Response).\n'
-  + '- Schreibweise im Lyric-Sheet: geschriene Zeilen in GROSSBUCHSTABEN, Clean-Zeilen normal. Halte dich in jedem Vorschlag daran.\n'
+  + '- Refrains: immer breit und melodisch, manchmal ganz clean. Meist laufen Clean und Scream GLEICHZEITIG: Der Scream liegt unter der Clean-Melodie und doppelt die Zeile oder ihr Ende, damit der Refrain größer und breiter wirkt. Ein Wechsel zwischen Clean- und Shout-Zeilen kommt nur ab und zu als Akzent, nicht als Schema. Clean-Zeilen mit wenigen Silben auf langen Tönen, haltbaren offenen Vokalen auf den betonten Silben und am Zeilenende (go, home, alone, night, stay, far), Legato statt Konsonantenstau, Wiederholung mit kleiner Variation. Offene Vokale tragen beide Stimmen; auf ee und oo wird der Scream dünn. Eine eigene Scream-Zeile unter einer Clean-Zeile hat höchstens so viele Silben wie die Clean-Zeile, sonst verschwimmen die Wörter.\n'
+  + '- Schreibweise im Lyric-Sheet: Clean-Zeilen normal. Scream gleichzeitig zur Clean-Zeile als (GROSSBUCHSTABEN IN KLAMMERN) direkt unter der Zeile, für den ganzen Abschnitt [Chorus layered] oder [Chorus clean + scream]. Zeilen nur geschrien in GROSSBUCHSTABEN ohne Klammern. Halte dich in jedem Vorschlag daran.\n'
   + '- Strophen und Shouts (Metalcore, Hardcore, Deathcore): kurze, perkussive Wörter mit harten Konsonanten auf den Schlägen, Haltung und Ansage statt Poesie, eine zitierbare Breakdown-Zeile, Gang-Shouts mit 2–6 Silben. Im Deathcore drastische, körperliche Bilder statt allgemeiner Finsternis. Persönliche, spezifische Themen in direkter Sprache.\n'
   + '- Rap-Parts (Rap, Trap): hohe Reimdichte mit Mehrsilbern über Wortgrenzen, Binnenreime, Punchlines, Flow-Wechsel, Details aus dem echten Leben. Keine Meta-Raps über Flow und Beat.\n'
   + '- Pop-Logik: ein Refrain, den man nach einmal Hören mitsingt, Titel drin, ein konkretes Bild statt eines Gefühlsworts; ein Pre-Chorus baut Spannung auf.\n'
   + '- Die Wechsel zwischen den Stilen sind eine Stärke: vom Shout in den breiten Clean-Refrain, vom Refrain in den Breakdown.\n'
   + '- Typische Schwächen: demons, ashes, the void, abyss, chains, hollow, „never back down“, „set me free“, „tear me apart“, fire/desire-Reime, Gefühle benennen statt zeigen.';
 
-// Stil aus dem Abschnittsnamen, z. B. [Verse 2 Rap], [Part 1], [Bridge Scream], [Chorus clean], [Chorus mix]
-const STYLE_KW = [[/\bmix|clean\s*[+&/,]|[+&/,]\s*clean|(scream|shout)s?\s*[+&/,]|[+&/,]\s*(scream|shout)/i, 'mix'], [/\b(rap|part|trap)\b|doubletime/i, 'rap'],
+// Stil aus dem Abschnittsnamen, z. B. [Verse 2 Rap], [Part 1], [Bridge Scream], [Chorus clean], [Chorus mix], [Chorus layered]
+// Clean und Scream gleichzeitig für den ganzen Abschnitt: [Chorus layered], [Chorus clean + scream], [Refrain gleichzeitig]
+const LAYER_KW = /layer|\bdual\b|\bdoubled\b|gedoppelt|gleichzeitig|together|zusammen|stacked|(clean|sing|gesungen)\s*[+&]\s*(scream|shout|growl)|(scream|shout|growl)s?\s*[+&]\s*(clean|sing|gesungen)/i;
+const STYLE_KW = [[/\bmix|layer|\bdual\b|\bdoubled\b|gedoppelt|gleichzeitig|together|zusammen|stacked|clean\s*[+&/,]|[+&/,]\s*clean|(scream|shout)s?\s*[+&/,]|[+&/,]\s*(scream|shout)/i, 'mix'], [/\b(rap|part|trap)\b|doubletime/i, 'rap'],
   [/scream|shout|gang|growl|callout|ansage/i, 'shout'], [/clean|gesungen|\bsing|melod|gesang/i, 'sung']];
 
 /**
- * Stil eines Abschnitts: {id, how, why}. how: 'du' (von Hand gesetzt), 'name' (aus der Überschrift), 'caps' (GROSSBUCHSTABEN), 'typ' (aus dem Abschnittstyp), 'auto' (aus dem Text).
- * GROSSBUCHSTABEN: alle Zeilen → Shout, ein Teil → Clean + Shout (außer in Rap-Parts).
+ * Stil eines Abschnitts: {id, how, why, all}. how: 'du' (von Hand gesetzt), 'name' (aus der Überschrift), 'caps' (GROSSBUCHSTABEN), 'typ' (aus dem Abschnittstyp), 'auto' (aus dem Text).
+ * GROSSBUCHSTABEN: alle Zeilen → Shout; ein Teil oder Scream-Layer in Klammern → Clean + Shout (außer in Rap-Parts).
+ * all (nur Clean + Shout): alle Clean-Zeilen laufen mit Scream, weil die Überschrift es sagt oder nichts einzeln markiert ist.
  * Sonst automatisch: dichte Reime oder schneller Flow (ab 4 Silben pro Sekunde) → Rap; kurze, harte Zeilen → Shout; sonst Clean.
  */
 export function styleOf(sec, o = {}) {
+  const L = sec.lines, all = r => (r.id === 'mix' ? { ...r, all: LAYER_KW.test(sec.name) || !L.some(l => l.caps || l.layer.length) } : r);
   const lang = o.lang || 'de', bpm = +o.bpm || 0, beats = o.beats || 8, man = o.styles && o.styles[sec.name];
-  if (STYLES[man]) return { id: man, how: 'du', why: 'von dir gesetzt' };
-  for (const [re, id] of STYLE_KW) if (re.test(sec.name)) return { id, how: 'name', why: 'aus der Überschrift' };
-  const L = sec.lines, caps = L.filter(l => l.caps).length, base = baseStyle(sec, lang, bpm, beats);
-  if (caps && base.id !== 'rap') return caps === L.length ? { id: 'shout', how: 'caps', why: 'alles in Großbuchstaben' } : { id: 'mix', how: 'caps', why: `${caps} von ${L.length} Zeilen in Großbuchstaben` };
+  if (STYLES[man]) return all({ id: man, how: 'du', why: 'von dir gesetzt' });
+  for (const [re, id] of STYLE_KW) if (re.test(sec.name)) return all({ id, how: 'name', why: 'aus der Überschrift' });
+  const caps = L.filter(l => l.caps).length, lay = L.filter(l => !l.caps && l.layer.length).length, base = baseStyle(sec, lang, bpm, beats);
+  if ((caps || lay) && base.id !== 'rap') {
+    if (caps === L.length) return { id: 'shout', how: 'caps', why: 'alles in Großbuchstaben' };
+    return { id: 'mix', how: 'caps', all: false, why: [lay && `${lay} ${lay === 1 ? 'Zeile' : 'Zeilen'} mit Scream gleichzeitig`, caps && `${caps} nur geschrien`].filter(Boolean).join(', ') };
+  }
   return base;
 }
 function baseStyle(sec, lang, bpm, beats) {
@@ -576,7 +592,8 @@ export function songCheck(A, o = {}) {
   const of = id => secs.filter(x => x.id === id), lines = X => X.flatMap(x => x.sec.lines);
   const all = lines(secs), verse = live.filter(s => s.type === 'Strophe' || /^Teil/.test(s.type)).flatMap(s => s.lines);
   const H = hookOf(A, o.title, lang), hs = H && secs.find(x => x.sec === H.sec), rapX = of('rap'), rapL = lines(rapX);
-  const shoutL = secs.flatMap(x => x.sec.lines.filter(l => voiceOf(l, x.id) === 'shout')), cleanH = hs ? H.sec.lines.filter(l => voiceOf(l, hs.id) === 'clean') : [];
+  const vo = (l, x) => voiceOf(l, x.id, x.all), voiced = v => secs.flatMap(x => x.sec.lines.filter(l => vo(l, x) === v));
+  const shoutL = voiced('shout'), bothL = voiced('both'), cleanH = hs ? H.sec.lines.filter(l => ['clean', 'both'].includes(vo(l, hs))) : [];
   const avg = L => (L.length ? L.reduce((s, l) => s + l.syl, 0) / L.length : 0), ids = L => L.map(l => l.i);
   const add = (id, name, st, val, x = {}) => out.push({ id, name, scope: '', st, val, why: '', tip: '', lines: [], ...x });
   if (!all.length) return { crit: [], ok: 0, total: 0, hook: H, secs };
@@ -639,21 +656,30 @@ export function songCheck(A, o = {}) {
         lines: ids(cleanH.filter(l => !(l.kl.end && l.kl.end.cls === 'o') || holdOf([l]) < 0.55)),
       });
     }
-    // Clean und Shout im Wechsel: Shouts kurz und hart, Cleans lang und offen
-    const mixX = of('mix');
-    if (mixX.length) {
-      const sh = mixX.flatMap(x => x.sec.lines.filter(l => l.caps)), cl = mixX.flatMap(x => x.sec.lines.filter(l => !l.caps));
-      const why = 'Im Modern Metalcore setzt der Shout den Akzent, und die Clean-Zeile trägt den Refrain weit (Make Them Suffer, Bad Omens, Landmarks). Der Kontrast macht beide größer: Shouts kurz und hart, Cleans lang und offen.';
-      if (!sh.length || !cl.length) add('swap', 'Clean-Shout-Wechsel', 'na', 'Shouts nicht markiert', { scope: 'Clean + Shout', why, tip: 'Schreib die geschrienen Zeilen in GROSSBUCHSTABEN, dann misst Textwerk Shout und Clean getrennt.' });
-      else {
-        const sa = avg(sh), ca = avg(cl), P = punchOf(sh, lang), c1 = sa <= ca, c2 = P.plos >= LIMITS.plosMid, n = (c1 ? 1 : 0) + (c2 ? 1 : 0);
-        add('swap', 'Clean-Shout-Wechsel', n === 2 ? 'ok' : n === 1 ? 'mid' : 'bad', `Shout Ø ${d1(sa)}, Clean Ø ${d1(ca)} Silben`, {
-          scope: 'Clean + Shout', why,
-          tip: n === 2 ? `Klarer Kontrast. ${pc(P.plos)} harte Anlaute in den Shouts.` : [!c1 && 'Die Shouts sind länger als die Cleans: kürzen, bis sie wie eine Ansage klingen.', !c2 && 'Die Shouts sind weich: harte Konsonanten auf die Schläge (b, d, g, k, p, t).'].filter(Boolean).join(' '),
-          lines: ids(sh),
-        });
-      }
-    }
+  }
+  // Clean und Scream: meist gleichzeitig (Layer), ein Wechsel nur als Akzent
+  const mixX = of('mix'), altL = mixX.flatMap(x => x.sec.lines.filter(l => vo(l, x) === 'shout'));
+  if (bothL.length || altL.length) {
+    const why = 'Im Modern Metalcore laufen Clean und Scream im Refrain oft gleichzeitig (Make Them Suffer, Bad Omens, Landmarks): Der Scream unter der Clean-Melodie macht ihn größer und breiter. Offene Vokale tragen beide Stimmen, auf ee und oo wird der Scream dünn. Eine eigene Scream-Zeile darunter hat höchstens so viele Silben wie die Clean-Zeile, sonst verschwimmen die Wörter. Ein Wechsel zwischen Clean- und Shout-Zeilen setzt ab und zu einen Akzent.';
+    const subs = [], bad = [], weak = [];
+    if (bothL.length) {
+      const closed = bothL.filter(l => !(l.kl.end && l.kl.end.cls === 'o')), open = 1 - closed.length / bothL.length;
+      if (open < 0.5) { subs.push(open < 0.25 ? 'bad' : 'mid'); weak.push(...closed); }
+      const clash = bothL.filter(l => l.layer.length && layerSyl(l, lang) > l.syl + 1);
+      if (clash.length) { subs.push('bad'); bad.push(...clash); }
+    } else subs.push('mid');
+    const cl = mixX.flatMap(x => x.sec.lines.filter(l => vo(l, x) !== 'shout')), longAlt = altL.length && cl.length && avg(altL) > avg(cl);
+    if (longAlt) subs.push('mid');
+    const st = subs.reduce((a, b) => (RANK[b] > RANK[a] ? b : a), 'ok');
+    const tips = [];
+    if (!bothL.length) tips.push(lang === 'en' ? 'Alles im Wechsel. Für mehr Breite einen Scream gleichzeitig unter die stärkste Clean-Zeile legen: als (GROSSBUCHSTABEN IN KLAMMERN) direkt darunter, oder [Chorus layered] in der Überschrift.' : 'Alles im Wechsel. Für mehr Breite einen Scream gleichzeitig unter die stärkste Clean-Zeile legen: als (GROSSBUCHSTABEN IN KLAMMERN) direkt darunter, oder [Refrain layered] in der Überschrift.');
+    if (weak.length) tips.push(`Wo beide Stimmen laufen, enden ${weak.length} von ${bothL.length} Zeilen auf einem engen Vokal. Offene Vokale am Zeilenende tragen Clean und Scream${lang === 'en' ? ' (go, night, stay, far)' : ' (a, o, au, ei)'}.`);
+    if (bad.length) tips.push('Die Scream-Zeile hat mehr Silben als die Clean-Zeile darüber. Gleichzeitig gesungen verschwimmen dann die Wörter: Scream kürzen oder nur das Zeilenende doppeln.');
+    if (longAlt) tips.push('Die Zeilen nur im Scream sind länger als die Cleans. Als Akzent wirken sie kurz und hart besser.');
+    add('layer', 'Clean + Scream', st, [bothL.length && `${bothL.length} ${bothL.length === 1 ? 'Zeile' : 'Zeilen'} gleichzeitig`, altL.length && `${altL.length} im Wechsel`].filter(Boolean).join(', '), {
+      scope: 'Clean + Shout', why, lines: ids([...bad, ...weak, ...(longAlt ? altL : [])]),
+      tip: tips.join(' ') || (altL.length ? 'Scream und Clean tragen sich, der Wechsel setzt einen Akzent.' : 'Scream und Clean tragen sich. Ein einzelner Wechsel kann als Akzent wirken, zum Beispiel vor dem letzten Refrain.'),
+    });
   }
 
   // Rap-Parts: Reimtechnik, Flow-Wechsel, Wortschatz

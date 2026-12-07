@@ -98,7 +98,7 @@ button,input,select,textarea{font:inherit;color:inherit}button{cursor:pointer}
 .rd .num.off b{color:var(--rec)}
 .tg{display:inline-flex;align-items:center;min-height:28px;padding:2px 9px;border-radius:999px;background:var(--soft);font-size:13px;white-space:nowrap}
 .tg.ok{background:color-mix(in srgb,var(--ok) 16%,transparent)}.tg.bad{background:color-mix(in srgb,var(--rec) 15%,transparent)}.tg.warn{background:color-mix(in srgb,var(--mid) 18%,transparent)}
-.rd .acts2{margin-left:auto;display:flex;gap:6px}
+.rd .acts2{margin-left:auto;display:flex;flex-wrap:wrap;justify-content:flex-end;gap:6px}.rd .acts2 .btn{white-space:nowrap}
 .rd p{margin:0;font-size:14px;color:var(--mut);flex:1 1 200px}
 .rx{display:flex;flex-wrap:wrap;gap:6px;padding:8px 0 2px}
 .rx .lbl{width:100%;font-size:13px;color:var(--mut)}

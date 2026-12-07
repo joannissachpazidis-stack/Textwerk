@@ -220,14 +220,22 @@ I never had the guts to scroll that far
 [Chorus]
 PICK UP, PICK UP
 I leave the porch light on all night
-PICK UP, PICK UP
-Like you could find your way back home
+(ALL NIGHT)
+Like you could still pull in the drive
+(PULL IN THE DRIVE)
 
 [Chorus]
 
 [Breakdown]
 PICK UP THE PHONE
 PICK UP THE PHONE`;
+
+// Der alte Refrain: Clean und Shout nur im Wechsel, ohne Scream-Layer
+const ALT_EN = `[Chorus]
+PICK UP, PICK UP
+I leave the porch light on all night
+PICK UP, PICK UP
+Like you could find your way back home`;
 
 const WEAK_EN = `[Verse 1]
 I kept the keys you left on the kitchen floor
@@ -259,7 +267,8 @@ test('GROSSBUCHSTABEN sind Shouts, gemischte Refrains erkannt', () => {
   const A = analyze(MIXED_EN, 'en', '146', '4/4', 2), R = songCheck(A, { lang: 'en', bpm: 146, title: 'Pick Up' });
   const by = Object.fromEntries(R.secs.map(x => [x.sec.name, x]));
   assert.equal(by.Chorus.id, 'mix'); assert.equal(by.Chorus.how, 'caps'); assert.equal(by.Breakdown.id, 'shout'); assert.equal(by['Verse 1'].id, 'sung');
-  assert.deepEqual(by.Chorus.sec.lines.map(l => voiceOf(l, 'mix')), ['shout', 'clean', 'shout', 'clean']);
+  const B = analyze(ALT_EN, 'en', '146', '4/4', 2), y = styleOf(B.secs[0], { lang: 'en' });
+  assert.deepEqual(B.secs[0].lines.map(l => voiceOf(l, y.id, y.all)), ['shout', 'clean', 'shout', 'clean']);
   // Großschreibung macht nicht jedes Wort zu einem Namen
   assert.equal(lexLine(mkLine('PICK UP THE PHONE', 0, 'en'), 'en').f.con, 1);
   // Überschrift schlägt Großbuchstaben, „mix“ im Namen auch ohne
@@ -270,12 +279,42 @@ test('GROSSBUCHSTABEN sind Shouts, gemischte Refrains erkannt', () => {
 test('Breite Refrains: wenige Silben, haltbare Vokale, Shouts kurz und hart', () => {
   const st = R => Object.fromEntries(R.crit.map(c => [c.id, c.st]));
   const good = songCheck(analyze(MIXED_EN, 'en', '146', '4/4', 2), { lang: 'en', bpm: 146, title: 'Pick Up' });
-  for (const id of ['wide', 'sing', 'swap', 'punch', 'callout']) assert.equal(st(good)[id], 'ok', id);
+  for (const id of ['wide', 'sing', 'layer', 'punch', 'callout', 'rhyme']) assert.equal(st(good)[id], 'ok', id);
   const weak = songCheck(analyze(WEAK_EN, 'en', '146', '4/4', 2), { lang: 'en', bpm: 146 });
-  assert.notEqual(st(weak).wide, 'ok'); assert.equal(st(weak).sing, 'bad'); assert.equal(st(weak).callout, 'bad'); assert.notEqual(st(weak).swap, 'ok');
+  assert.notEqual(st(weak).wide, 'ok'); assert.equal(st(weak).sing, 'bad'); assert.equal(st(weak).callout, 'bad'); assert.notEqual(st(weak).layer, 'ok');
   const A = analyze(MIXED_EN, 'en', '146', '4/4', 2);
   assert.ok(holdOf(A.secs[1].lines.filter(l => !l.caps)) > holdOf(analyze(WEAK_EN, 'en', '', '4/4', 2).secs[1].lines), 'Haltevokale');
-  // Gemischt, aber Shouts nicht markiert: nicht messbar statt falsch
+});
+
+test('Clean und Scream gleichzeitig: Layer in Klammern, Wechsel nur als Akzent', () => {
+  const st = R => Object.fromEntries(R.crit.map(c => [c.id, c]));
+  // (GROSSBUCHSTABEN in Klammern) unter einer Zeile = Scream gleichzeitig, zählt nicht zu den Silben
+  const A = analyze(MIXED_EN, 'en', '146', '4/4', 2), ch = A.secs[1].lines;
+  assert.equal(ch.length, 3); assert.deepEqual(ch[1].layer, ['ALL', 'NIGHT']); assert.equal(ch[1].syl, 8); assert.equal(ch[1].lli, 7);
+  assert.deepEqual(mkLine('I leave the light on (ALL NIGHT) (yeah)', 0, 'en').layer, ['ALL', 'NIGHT']);
+  assert.deepEqual(mkLine('I leave the light on (yeah)', 0, 'en').layer, []);
+  const R = songCheck(A, { lang: 'en', bpm: 146, title: 'Pick Up' }), y = R.secs.find(x => x.sec.name === 'Chorus');
+  assert.equal(y.id, 'mix'); assert.equal(y.all, false); assert.match(y.why, /2 Zeilen mit Scream gleichzeitig, 1 nur geschrien/);
+  assert.deepEqual(ch.map(l => voiceOf(l, y.id, y.all)), ['shout', 'both', 'both']);
+  assert.equal(st(R).layer.val, '2 Zeilen gleichzeitig, 1 im Wechsel');
+  // Layer-Zeilen zählen zu Breite und Sangbarkeit, nicht zu Punch und Callout
+  assert.ok(!st(R).punch.lines.includes(ch[1].i));
+  // Überschrift: ganzer Abschnitt gleichzeitig
+  for (const h of ['Chorus layered', 'Chorus clean + scream', 'Refrain gleichzeitig', 'Chorus scream & clean']) {
+    const sec = parse(`[${h}]\nStay a while\nDon't go\nNO`, 'en')[0], z = styleOf(sec, { lang: 'en' });
+    assert.equal(z.id, 'mix', h); assert.equal(z.all, true, h); assert.deepEqual(sec.lines.map(l => voiceOf(l, z.id, z.all)), ['both', 'both', 'shout'], h);
+  }
+  assert.equal(styleOf(parse('[Verse 2 doubletime]\nfast', 'en')[0], { lang: 'en' }).id, 'rap');
+  // Clean + Shout ohne jede Markierung: gleichzeitig, nicht „nicht messbar“
   const man = songCheck(analyze('[Chorus]\nStay a while\nDon\'t go', 'en', '', '4/4', 2), { lang: 'en', styles: { Chorus: 'mix' } });
-  assert.equal(st(man).swap, 'na');
+  assert.equal(man.secs[0].all, true); assert.equal(st(man).layer.val, '2 Zeilen gleichzeitig');
+  // Nur im Wechsel: geht, aber der Tipp schlägt einen Layer vor
+  const alt = st(songCheck(analyze(ALT_EN, 'en', '146', '4/4', 2), { lang: 'en', bpm: 146 })).layer;
+  assert.equal(alt.st, 'mid'); assert.match(alt.tip, /gleichzeitig/);
+  // Eigene Scream-Zeile mit mehr Silben als die Clean-Zeile: Wörter verschwimmen
+  const clash = st(songCheck(analyze('[Chorus]\nStay home\n(I WILL NEVER EVER LET THIS PLACE GO DOWN)\nGo slow', 'en', '', '4/4', 2), { lang: 'en' })).layer;
+  assert.equal(clash.st, 'bad'); assert.match(clash.tip, /mehr Silben/);
+  // Enge Vokale, wo beide Stimmen laufen
+  const thin = st(songCheck(analyze('[Chorus layered]\nI set you free\nYou walk on through\nI keep it in', 'en', '', '4/4', 2), { lang: 'en' })).layer;
+  assert.notEqual(thin.st, 'ok'); assert.match(thin.tip, /engen Vokal/);
 });
