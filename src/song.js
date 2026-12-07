@@ -1,0 +1,158 @@
+// Song-Zeitplan: Takt-Raster, Text ↔ Demo, Zeilenzeiten, Einschätzung der Demo – reine Funktionen, kein DOM.
+import { BPB } from './text.js';
+import { alignSections, numbered } from './audio.js';
+
+const INSTR_L = new Set(['Intro', 'Outro', 'Solo']);
+const mean = a => (a.length ? a.reduce((s, v) => s + v, 0) / a.length : 0);
+
+/* ---------- Namen ---------- */
+// Intern heißen die Demo-Abschnitte wie in LABELS (Strophe, Refrain …), angezeigt wird in der Sprache des Songs
+export const LABEL_EN = { Strophe: 'Verse', Refrain: 'Chorus', Teil: 'Part' };
+export const showLabel = (l, lang) => (lang === 'en' && LABEL_EN[l]) || l;
+export function segNames(struct, lang) {
+  return numbered(struct).map(n => (lang === 'en' ? n.replace(/^(Strophe|Refrain|Teil)/, m => LABEL_EN[m]) : n));
+}
+/** Textgerüst aus der Form der Demo: nur Überschriften, eine Wiederholung des Refrains bleibt leer. */
+export function skeletonOf(struct, lang) {
+  return segNames(struct, lang).map(n => `[${n}]`).join('\n\n') + '\n';
+}
+
+/* ---------- Takt-Raster ---------- */
+/** Raster aus Tempo, Takt-1-Zeit (Sekunden) und Taktart. */
+export function gridOf(bpm, t0, meter) {
+  const bpb = BPB[meter] || 4, beat = 60 / (+bpm || 120);
+  return { t0: +t0 || 0, beat, bpb, bar: beat * bpb };
+}
+/** Takt und Schlag (ab 1) zur Zeit t. Vor Takt 1 ist der Takt 0 oder kleiner. */
+export function posAt(t, g) {
+  const b = (t - g.t0) / g.beat, bar = Math.floor(b / g.bpb);
+  return { bar: bar + 1, beat: Math.floor(b - bar * g.bpb) + 1 };
+}
+export const barStart = (n, g) => g.t0 + (n - 1) * g.bar;
+export const snapTo = (t, g, unit) => g.t0 + Math.round((t - g.t0) / unit) * unit;
+export const barsIn = (a, b, g) => Math.max(1, Math.round((b - a) / g.bar));
+
+/* ---------- Text ↔ Demo ---------- */
+/**
+ * Vorkommen der Textabschnitte in Reihenfolge: Schlüssel „Name@n“ (n-tes Vorkommen dieses Namens), Abschnitt und Zeilen.
+ * Eine leere Wiederholung ([Chorus] ohne Text) singt die Zeilen des ersten Abschnitts gleichen Typs.
+ * Strophen und Parts nicht: Eine leere [Verse 2] ist noch nicht geschrieben, sie wiederholt nicht die erste.
+ */
+const OWN = new Set(['Strophe', 'Teil']);
+export function occurrences(A) {
+  const cnt = {};
+  return A.secs.map((sec, i) => {
+    cnt[sec.name] = (cnt[sec.name] || 0) + 1;
+    const f = A.first[sec.type], lines = sec.lines.length ? sec.lines : f && f !== sec && !OWN.has(sec.type) ? f.lines : [];
+    return { key: `${sec.name}@${cnt[sec.name]}`, sec, i, lines, repeat: !sec.lines.length && lines.length > 0 };
+  });
+}
+/**
+ * Demo-Abschnitt → Index ins Vorkommen-Array (-1: kein Text).
+ * Von Hand gesetzt gilt zuerst (txt: Schlüssel, '-' für „kein Text“), sonst die automatische Zuordnung nach Typ und Reihenfolge.
+ */
+export function mapSegs(struct, occ) {
+  const auto = alignSections(occ.map(o => ({ type: o.sec.type })), struct);
+  return struct.map((g, j) => {
+    if (g.txt === '-') return -1;
+    if (g.txt) { const k = occ.findIndex(o => o.key === g.txt); if (k >= 0) return k; }
+    return auto[j];
+  });
+}
+/**
+ * Zeitplan: jeder Demo-Abschnitt mit Name, Text-Vorkommen und Zeilen [{l, k, a, b}] in Sekunden.
+ * Zeilen beginnen im Abstand „Takte pro Zeile“; passen sie nicht hinein, rücken sie gleichmäßig zusammen.
+ * Eingeklopfte Zeiten (sync: {'Name@n#Zeile': Sekunde}) gelten vor der Schätzung, die Zeilen danach laufen von dort weiter.
+ * o: {meter, bars, sync, lang}
+ */
+export function timeline(audio, A, o = {}) {
+  if (!audio || !audio.struct || !audio.struct.length || !audio.bpm) return null;
+  const g = gridOf(audio.bpm, audio.t0, o.meter), occ = occurrences(A), map = mapSegs(audio.struct, occ), names = segNames(audio.struct, o.lang);
+  const per = (+o.bars || 2) * g.bar, sync = o.sync || {};
+  const segs = audio.struct.map((s, j) => {
+    const oc = map[j] >= 0 ? occ[map[j]] : null, seg = { j, a: s.a, b: s.b, label: s.label, name: names[j], occ: oc, bars: barsIn(s.a, s.b, g), lines: [] };
+    if (oc && oc.lines.length) {
+      const N = oc.lines.length, step = Math.min(per, (s.b - s.a) / N); let t = s.a;
+      oc.lines.forEach((l, k) => {
+        const st = sync[`${oc.key}#${k}`], ok = st != null && st >= s.a - g.bar && st < s.b;
+        const a = Math.min(ok ? st : t, s.b); seg.lines.push({ l, k, a, b: 0, sync: ok }); t = a + step;
+      });
+      seg.lines.forEach((x, k) => { const nx = seg.lines[k + 1]; x.b = nx ? Math.max(x.a, nx.a) : Math.min(s.b, x.a + step); });
+    }
+    return seg;
+  });
+  return { g, segs, occ, per };
+}
+/** Was läuft zur Zeit t: Abschnitt und Zeile (oder null). */
+export function lineAt(tl, t) {
+  if (!tl) return { seg: null, line: null };
+  const seg = tl.segs.find(s => t >= s.a && t < s.b) || null;
+  return { seg, line: seg ? seg.lines.find(x => t >= x.a && t < x.b) || null : null };
+}
+/** Wo eine Textzeile im Song vorkommt: [{seg, x}] (ein Refrain-Vers kommt mehrmals vor). */
+export function placesOf(tl, l) {
+  if (!tl) return [];
+  return tl.segs.flatMap(seg => seg.lines.filter(x => x.l === l).map(x => ({ seg, x })));
+}
+
+/* ---------- Einschätzung der Demo ---------- */
+export const FEELS = ['wütend', 'verzweifelt', 'sehnsüchtig', 'trotzig', 'melancholisch', 'kalt', 'bedrohlich', 'verletzlich', 'euphorisch', 'hoffnungsvoll', 'rastlos', 'episch'];
+export const GENRES = ['Modern Metalcore', 'Metalcore', 'Hardcore', 'Deathcore', 'Trap', 'Rap', 'Pop'];
+export const VOICES = { layer: 'Clean + Scream gleichzeitig', clean: 'nur clean', alt: 'Clean und Shout im Wechsel', shout: 'nur Shout' };
+export const PERSP = { ich: 'Ich erzähle', du: 'an ein Du', wir: 'Wir', szene: 'Szene von außen' };
+// Silben pro Schlag als Ziel je Art der Zeile. Refrains mit langen Tönen bleiben unten, Rap-Parts oben.
+export const AIM = { chorus: [0.6, 1], clean: [1, 1.5], shout: [0.75, 1.5], rap: [2, 3] };
+/** Ziel-Silben pro Zeile für eine Art (chorus, clean, shout, rap) und Schläge pro Zeile. */
+export function aimOf(kind, beats) {
+  const r = AIM[kind] || AIM.clean;
+  return [Math.max(2, Math.round(r[0] * beats)), Math.max(3, Math.round(r[1] * beats))];
+}
+/** Art einer Zeile aus dem Stil des Textabschnitts (styleOf) und seinem Typ. */
+export function aimKind(styleId, type) {
+  if (styleId === 'rap' || styleId === 'shout') return styleId;
+  return styleId === 'mix' || /Refrain|Post-Chorus/.test(type) ? 'chorus' : 'clean';
+}
+
+/**
+ * Einschätzung aus Tempo, Tonart, Dynamik und Form. Den Klang (Gitarren, 808, Stimme) hört die App nicht,
+ * deshalb nennt sie Nähe zu Genres als Schätzung und überlässt die Entscheidung dem Songwriter.
+ * o: {meter, bars, voice, genres, lang} → {genres:[{n, p}], feel, notes, plan:[{j, name, a, b, bars, kind, voice, lines, syl}]}
+ */
+export function assess(audio, o = {}) {
+  const bpm = +audio.bpm || 0, minor = audio.mode === 'Moll', range = +audio.range || 0, dur = +audio.dur || 0, S = audio.struct || [];
+  const g = gridOf(bpm, audio.t0, o.meter), ch = S.filter(s => s.label === 'Refrain').length, half = bpm >= 130 ? Math.round(bpm / 2) : 0;
+  const inT = (lo, hi) => bpm >= lo && bpm <= hi;
+  const score = {
+    'Modern Metalcore': (inT(110, 180) ? 2 : 0) + (minor ? 1.5 : 0) + (range >= 7 ? 2 : range >= 5 ? 1 : 0) + (ch >= 2 ? 1 : 0) + 0.5,
+    Metalcore: (inT(120, 190) ? 2 : 0) + (minor ? 1 : 0) + (range >= 4 && range < 9 ? 1 : 0) + (ch >= 2 ? 0.5 : 0),
+    Hardcore: (inT(140, 210) ? 2 : inT(85, 110) ? 1 : 0) + (range < 6 ? 1.5 : 0) + (dur && dur < 170 ? 1 : 0) + (ch < 2 ? 0.5 : 0),
+    Deathcore: (bpm >= 170 || inT(55, 90) ? 1.5 : 0) + (minor ? 1 : 0) + (range < 7 ? 1 : 0),
+    Trap: (inT(130, 170) ? 1.5 : 0) + (range < 6 ? 0.5 : 0) + (ch >= 2 ? 0.5 : 0),
+    Rap: (inT(80, 100) ? 2 : 0) + (range < 6 ? 0.5 : 0),
+    Pop: (inT(90, 130) ? 1.5 : 0) + (!minor ? 2 : 0) + (range >= 4 && range <= 8 ? 0.5 : 0) + (ch >= 2 ? 1 : 0),
+  };
+  const top = Math.max(...Object.values(score)) || 1;
+  const genres = GENRES.map(n => ({ n, p: Math.round((100 * score[n]) / top) })).sort((a, b) => b.p - a.p).slice(0, 3);
+  const feel = minor ? (bpm >= 125 ? ['rastlos', 'wütend', 'verzweifelt'] : bpm >= 95 ? ['sehnsüchtig', 'melancholisch', 'trotzig'] : ['verletzlich', 'melancholisch', 'kalt'])
+    : bpm >= 125 ? ['euphorisch', 'trotzig', 'rastlos'] : ['hoffnungsvoll', 'sehnsüchtig', 'euphorisch'];
+  if (range >= 9) feel.push('episch');
+  const notes = [
+    `${bpm} BPM${half ? `, im Half-Time-Feel ${half}` : ''}: ${bpm < 90 ? 'langsam, viel Raum für lange Töne' : bpm < 125 ? 'mittleres Tempo, Platz für Erzählung und lange Töne' : 'schnell und treibend; Refrains wirken im Half-Time-Feel oft am breitesten'}.`,
+    `${audio.keyName || 'Tonart unbekannt'}${audio.conf && audio.conf !== 'hoch' ? ` (Sicherheit ${audio.conf}, evtl. ${audio.alt})` : ''}: ${minor ? 'Moll, dunkle Grundfarbe' : 'Dur, offene, hymnische Grundfarbe'}.`,
+    range >= 9 ? `Dynamik ${range} dB: große Sprünge zwischen leisen und lauten Teilen, Raum für breite Refrains und einen harten Breakdown.` : range >= 5 ? `Dynamik ${range} dB: deutliche Steigerungen zwischen den Teilen.` : `Dynamik ${range} dB: fast durchgehend Druck, wenig Atempausen. Kontrast muss dann der Text liefern: Dichte, Stimme, Pausen.`,
+  ];
+  if (S.length) notes.push(`Form: ${S.length} Abschnitte${ch ? `, Refrain ${ch}×` : ', kein wiederkehrender Refrain erkannt'}. Die Namen sind geschätzt und lassen sich korrigieren.`);
+  const names = segNames(S, o.lang), per = +o.bars || 2, beats = g.bpb * per, E = audio.energy || [];
+  const eOf = s => { const n = E.length; if (!n || !dur) return 0; const a = Math.floor((s.a / dur) * n), b = Math.max(a + 1, Math.ceil((s.b / dur) * n)); return mean(E.slice(a, b)); };
+  const chE = mean(S.filter(s => s.label === 'Refrain').map(eOf)) || Math.max(0, ...S.map(eOf));
+  const gs = o.genres || [], rapish = gs.some(x => /Rap|Trap/.test(x)) && !gs.some(x => /core/.test(x));
+  const plan = S.map((s, j) => {
+    const bars = barsIn(s.a, s.b, g), e = eOf(s), loud = chE > 0 && e >= chE * 0.95;
+    let kind = INSTR_L.has(s.label) ? '' : /Refrain|Post-Chorus/.test(s.label) ? 'chorus' : s.label === 'Breakdown' ? 'shout'
+      : s.label === 'Strophe' || s.label === 'Teil' ? (rapish ? 'rap' : loud ? 'shout' : 'clean') : s.label === 'Bridge' && loud ? 'shout' : 'clean';
+    if (kind === 'chorus' && o.voice === 'shout') kind = 'shout';
+    const voice = kind === 'chorus' ? VOICES[o.voice] || VOICES.layer : kind === 'shout' ? 'Shout' : kind === 'rap' ? 'Rap' : kind ? 'Clean' : 'instrumental';
+    return { j, name: names[j], a: s.a, b: s.b, bars, kind, voice, lines: kind ? Math.max(1, Math.round(bars / per)) : 0, syl: kind ? aimOf(kind, beats) : null };
+  });
+  return { genres, feel, notes, plan, half };
+}

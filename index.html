@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Textwerk Songwriting</title>
+<meta name="claude:search" content="Songwriting-Werkstatt für Songtexte und Demos: Bounce laden, Tempo, Tonart und Form erkennen, Setting festlegen und den Text Takt für Takt zur Wellenform schreiben. Mit Loops, Zeilen auf der Zeitachse, Silben, Reimen, Stil-Check für Metalcore, Rap und Pop und einem KI-Coach. Ähnlich einem Lyric-Notizbuch mit DAW-Timeline.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,100..900&display=swap" rel="stylesheet">
@@ -24,6 +25,24 @@
   <label class="sr" for="title">Songtitel</label>
   <input id="title" class="ttl" placeholder="Songtitel" autocomplete="off" enterkeyhint="done">
   <div class="pills" id="pills"></div>
+ </div>
+ <div class="dk-slot" id="dkHome">
+ <div class="dk dk-top" id="dkTop" hidden>
+  <div class="dk-t">
+   <button class="dk-pl" id="dkPlay" type="button" aria-label="Abspielen"></button>
+   <div class="dk-lcd" aria-hidden="true"><span class="dk-bb"><b id="dkBar">–</b><i>.</i><b id="dkBeat">–</b></span><span class="dk-tm" id="dkTime">0:00</span></div>
+   <div class="dk-now" id="dkNow"></div>
+   <button class="dk-b" id="dkLoop" type="button" aria-pressed="false"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M17 3l3 3-3 3"/><path d="M4 12v-1a5 5 0 0 1 5-5h11"/><path d="M7 21l-3-3 3-3"/><path d="M20 12v1a5 5 0 0 1-5 5H4"/></svg><span>Loop</span></button>
+  </div>
+  <div class="dk-ov" id="dkOv"><canvas id="dkOvC" aria-hidden="true"></canvas><div class="dk-pd" id="dkOvD"></div><div class="dk-lr" id="dkOvL" hidden></div><div class="dk-cr" id="dkCr" hidden></div><div class="dk-ph" id="dkOvP"></div><div class="dk-segs" id="dkSegs"></div></div>
+ </div>
+ <div class="dk dk-body" id="dkBody" hidden>
+  <div class="dk-dh"><span id="dkDtT">Detail</span><button class="dk-c" id="dkTap" type="button">Einklopfen</button><button class="dk-c" id="dkMark" type="button">Stelle merken</button><button class="dk-c" id="dkMore" type="button" aria-expanded="true" aria-controls="dkDt">Weniger</button></div>
+  <div class="dk-dt" id="dkDt"><div class="dk-dw" id="dkDw"><canvas id="dkDtC" aria-hidden="true"></canvas><div class="dk-lr" id="dkDtL" hidden></div><div class="dk-ph" id="dkDtP"></div><button class="dk-h" id="dkHa" type="button" aria-label="Loop-Anfang, mit Pfeiltasten verschieben"></button><button class="dk-h b" id="dkHb" type="button" aria-label="Loop-Ende, mit Pfeiltasten verschieben"></button></div><div class="dk-lp" id="dkLp"></div></div>
+  <div class="dk-mk" id="dkMarks"></div>
+  <div class="dk-tapbar" id="dkTapBar" hidden><button class="dk-tapb" id="dkTapBtn" type="button"></button><button class="btn ghost sm" id="dkTapEnd" type="button">Fertig</button></div>
+  <div class="dk-link" id="dkLink" hidden><span id="dkLinkT">Die Demo ist analysiert, aber nicht auf diesem Gerät geladen.</span><label class="btn sm">Datei wählen<input type="file" id="dkFile" accept="audio/*,.wav,.aif,.aiff"></label></div>
+ </div>
  </div>
  <div class="seg wseg" role="tablist" aria-label="Schreibbereich">
   <button type="button" role="tab" data-w="text" aria-selected="true">Text</button><button type="button" role="tab" data-w="ideas" aria-selected="false">Notizen</button><button type="button" role="tab" data-w="vers" aria-selected="false" id="verTab">Versionen</button>
@@ -49,11 +68,11 @@
 
 <div class="tools">
  <nav class="dock" id="dock" aria-label="Bereiche">
+  <button type="button" data-t="demo"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h2M7 8v8M11 5v14M15 9v6M19 11v2"/></svg><span>Demo</span></button>
   <button type="button" data-t="write"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13 7l4 4"/></svg><span>Schreiben</span></button>
   <button type="button" data-t="flow"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 14v-4M8 18V6M12 15V9M16 20V4M20 13v-2"/></svg><span>Flow</span></button>
   <button type="button" data-t="check"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 17a8 8 0 1 1 16 0"/><path d="M12 17l4-6"/></svg><span>Check</span></button>
   <button type="button" data-t="coach"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H10l-6 4z"/></svg><span>Coach</span></button>
-  <button type="button" data-t="demo"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h2M7 8v8M11 5v14M15 9v6M19 11v2"/></svg><span>Demo</span></button>
  </nav>
 
  <section class="panel" id="p-flow" data-p="flow" hidden>
@@ -90,11 +109,24 @@
  </section>
 
  <section class="panel" id="p-demo" data-p="demo" hidden>
-  <div class="ph"><h2>Demo</h2><span class="sub">Tempo, Tonart, Energie und Struktur deiner Aufnahme</span></div>
-  <label class="drop"><b>Audiodatei wählen</b><span>MP3, WAV oder M4A. Die Analyse läuft nur auf deinem Gerät, nichts wird hochgeladen.</span><input type="file" id="file" accept="audio/*"></label>
-  <div id="aMsg" class="msg"></div>
-  <audio id="player" controls hidden></audio>
-  <div id="aRes"></div>
+  <div class="ph"><h2>Demo</h2><span class="sub">Vom Bounce über das Setting zum Text</span></div>
+  <ol class="steps" id="steps" aria-label="Ablauf">
+   <li><button type="button" data-step="demo"><i>1</i><span>Demo</span></button></li>
+   <li><button type="button" data-step="set"><i>2</i><span>Setting</span></button></li>
+   <li><button type="button" data-step="write"><i>3</i><span>Texten</span></button></li>
+  </ol>
+  <div class="dk-slot" id="dkDemo"></div>
+  <div id="stDemo">
+   <label class="drop" id="drop"><span class="dz"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h2M7 8v8M11 5v14M15 9v6M19 11v2"/></svg></span><b id="dropT">Bounce aus Logic laden</b><span id="dropS">WAV (auch MP3 oder AIFF), am besten ab Takt 1 gebounct. Die Analyse läuft nur auf deinem Gerät, nichts wird hochgeladen.</span><input type="file" id="file" accept="audio/*,.wav,.aif,.aiff"></label>
+   <div class="prog" id="prog" hidden><div class="pbar"><i id="pbar"></i></div><ol id="psteps"></ol></div>
+   <div id="aMsg" class="msg" role="status"></div>
+   <div id="aRes"></div>
+   <p class="skip" id="skipDemo"><button type="button" class="lnk" id="noDemo">Ohne Demo weiter zum Setting</button></p>
+  </div>
+  <div id="stSet" hidden>
+   <div id="assess"></div>
+   <form id="brief" class="brief" novalidate></form>
+  </div>
  </section>
 </div>
 </div>
@@ -123,5 +155,6 @@
 </div>
 
 <script type="module" src="src/app.js"></script>
+<div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 </body>
 </html>

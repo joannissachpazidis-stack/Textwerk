@@ -1,6 +1,8 @@
 // Textwerk – Oberfläche, Speicher, Coach. Reine Analyse steckt in text.js und audio.js.
 import { BPB, CL, INSTR, VCAT, STYLES, STYLE_IDS, REFS, SECTIONS, SCENE, styleOf, voiceOf, analyze, mkLine, klangLine, lexLine, coachLines, lineDiff, songCheck, ownRhymes, nextTarget } from './text.js';
-import { tempoOf, keyOf, energyOf, feelingOf, structureOf, alignSections, numbered, LABELS } from './audio.js';
+import { analyzeAll, peaksOf, feelingOf, LABELS } from './audio.js';
+import { gridOf, posAt, barsIn, snapTo, timeline, placesOf, occurrences, mapSegs, assess, aimOf, aimKind, skeletonOf, segNames, showLabel, FEELS, GENRES, VOICES, PERSP } from './song.js';
+import { createDeck, segColor } from './deck.js';
 
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -17,7 +19,8 @@ const ICON = {
 const ST = { ok: 'auf Genre-Niveau', mid: 'knapp daneben', bad: 'deutlich daneben', na: 'nicht messbar' };
 
 let mixShown = '', songs = {}, curId = null, dirty = false, store = null, saveT = 0, anT = 0, A = null, R = null, sampleFn = null, busy = false;
-let selLine = -1, lastAudio = null, pr = null, mode = 'rhythm', verCmp = -1, verDel = -1, tab = 'write', openCrit = null, caretLi = -1, radarX = '', corpus = null;
+let buf = null, bufFor = '', tl = null, step = 'demo', aiBusy = false, toastT = 0, playAt = null;
+let selLine = -1, pr = null, mode = 'rhythm', verCmp = -1, verDel = -1, tab = 'write', openCrit = null, caretLi = -1, radarX = '', corpus = null;
 const saving = {}, again = {};
 const cur = () => songs[curId];
 const lang = () => cur().lang || 'en';
@@ -52,12 +55,12 @@ function touch(s = cur()) {
 }
 document.addEventListener('visibilitychange', () => { if (document.hidden) flush(); });
 
-function loadSong(id, keepAudio = false) {
+function loadSong(id) {
   flush(); curId = id; const s = cur();
   FIELDS.forEach(f => { $('#' + f).value = s[f] ?? ''; }); $('#bars').value = String(s.bars || 2); $('#meter').value = s.meter || '4/4'; $('#lang').value = s.lang || 'en';
   $('#sampleNote').hidden = !s.sample; selLine = -1; verCmp = -1; openCrit = null; caretLi = -1; radarX = '';
-  if (!keepAudio) { lastAudio = null; $('#player').hidden = true; $('#file').value = ''; }
-  renderHead(); renderLib(); runAnalysis(true); renderRadar(); renderAudio(); renderAnswers(); renderVersions(); renderIdeaActs(); showImp(); lsSave();
+  if (!s.audio) step = 'demo';
+  renderHead(); renderLib(); runAnalysis(true); renderRadar(); renderDemo(); attachDemo(); renderAnswers(); renderVersions(); renderIdeaActs(); showImp(); lsSave();
 }
 
 /* ---------- Kopf: Titel, Song-Pills, Stil-Mischung ---------- */
@@ -66,10 +69,10 @@ function renderHead() {
   const s = cur(), b = +s.bars || 2, mix = mixOf();
   $('#libTitle').textContent = (s.sample ? 'Beispiel: ' : '') + (s.title || 'Ohne Titel');
   const P = [...(mix ? [['mix', mix, false, 1]] : []), ['bpm', s.bpm ? `${s.bpm} BPM` : 'Tempo', !s.bpm], ['bars', `${s.meter || '4/4'}, ${b} ${b > 1 ? 'Takte' : 'Takt'} pro Zeile`],
-    ['key', s.key || 'Tonart', !s.key], ['mood', s.mood || 'Thema', !s.mood]];
+    ['key', s.key || 'Tonart', !s.key], ['mood', s.mood || 'Thema', !s.mood], ['set', s.brief && s.brief.feel && s.brief.feel.length ? s.brief.feel.join(', ') : 'Setting', !(s.brief && s.brief.done)]];
   $('#pills').innerHTML = P.map(([f, t, empty, g]) => `<button type="button" class="pill${empty ? ' unset' : g ? ' gen' : ''}" data-f="${f}"${f === 'mix' ? ' title="Stile der Abschnitte, Details im Check"' : ''}>${empty ? '+ ' : ''}${esc(t)}</button>`).join('');
 }
-$('#pills').addEventListener('click', e => { const p = e.target.closest('[data-f]'); if (!p) return; const f = p.dataset.f; if (f === 'mix') { setTab('check'); return; } openSheet('setSheet', '#' + f); });
+$('#pills').addEventListener('click', e => { const p = e.target.closest('[data-f]'); if (!p) return; const f = p.dataset.f; if (f === 'mix') { setTab('check'); return; } if (f === 'set') { step = cur().audio || (cur().brief && cur().brief.done) ? 'set' : 'demo'; setTab('demo'); window.scrollTo({ top: 0 }); return; } openSheet('setSheet', '#' + f); });
 
 /* ---------- Sheets ---------- */
 let sheet = null, sheetRet = null;
@@ -96,10 +99,12 @@ function renderLib() {
   }).join('');
   $('#libTitle').textContent = (cur().sample ? 'Beispiel: ' : '') + (cur().title || 'Ohne Titel');
 }
-$('#libList').addEventListener('click', e => { const b = e.target.closest('[data-id]'); if (!b) return; closeSheet(); if (b.dataset.id !== curId) { stopPr(); loadSong(b.dataset.id); } setTab('write'); });
+$('#libList').addEventListener('click', e => { const b = e.target.closest('[data-id]'); if (!b) return; closeSheet(); if (b.dataset.id !== curId) { stopPr(); loadSong(b.dataset.id); } setTab(homeTab(cur())); });
+// Wo ein Song anfängt: ohne Text und ohne Setting bei der Demo, sonst beim Schreiben
+const homeTab = s => (!s.sample && !(s.lyrics || '').trim() && !(s.brief && s.brief.done) ? 'demo' : 'write');
 $('#newBtn').addEventListener('click', () => {
   stopPr(); flush(); const s = blank(); for (const [k, v] of Object.entries(songs)) if (v.sample) delete songs[k];
-  songs[s.id] = s; closeSheet(); loadSong(s.id); if (store) dbWrite(s.id); setTab('write'); setW('text'); $('#title').focus();
+  songs[s.id] = s; closeSheet(); loadSong(s.id); if (store) dbWrite(s.id); setW('text'); step = 'demo'; setTab('demo'); window.scrollTo({ top: 0 });
 });
 $('#delBtn').addEventListener('click', () => { $('#delTxt').textContent = `„${cur().title || 'Ohne Titel'}“ wirklich löschen, samt Varianten und Versionen? Das lässt sich nicht rückgängig machen.`; $('#delAsk').hidden = false; $('#delNo').focus(); });
 $('#delNo').addEventListener('click', () => { $('#delAsk').hidden = true; });
@@ -113,7 +118,7 @@ $('#delYes').addEventListener('click', () => {
 function runAnalysis(full) {
   const s = cur(); A = analyze(s.lyrics || '', lang(), s.bpm, s.meter, s.bars);
   R = songCheck(A, { lang: lang(), bpm: s.bpm, title: s.title, styles: s.styles });
-  renderEditor(); renderMini(); if (mixOf() !== mixShown) { mixShown = mixOf(); renderHead(); }
+  refreshTL(); renderEditor(); renderMini(); if (mixOf() !== mixShown) { mixShown = mixOf(); renderHead(); }
   clearTimeout(anT); if (full) renderTools(); else anT = setTimeout(renderTools, 280);
 }
 function renderTools() { renderFlow(); renderCheck(); renderLineSel(); renderIdeaActs(); }
@@ -138,14 +143,15 @@ function marked(raw, l) {
 function renderEditor() {
   if ($('#wText').hidden) return;
   const ta = $('#lyrics'), raw = ta.value.split('\n'), byLi = new Map(A.flat.map(l => [l.li, l])), hdr = new Map(A.secs.filter(s => s.hl >= 0).map(s => [s.hl, s])), sty = new Map(R.secs.map(x => [x.sec, x])), lay = new Set(A.flat.map(l => l.lli));
+  const when2 = new Map(); if (tl) tl.segs.forEach(g => { if (g.occ) when2.set(g.occ.sec, [...(when2.get(g.occ.sec) || []), g]); });
   $('#bd').innerHTML = raw.map((t, li) => {
     const l = byLi.get(li), h = hdr.get(li); let inner = esc(t), g = '';
-    if (h) { const c = SECC[h.type]; inner = `<span style="--c:${c != null ? `var(--r${c})` : 'var(--mut)'}">${esc(t)}</span>`; const y = sty.get(h); g = `<b class="g hd${y ? ' y-' + y.id : ''}">${y ? STYLES[y.id].name : INSTR.has(h.type) ? '' : 'Wdh.'}</b>`; }
+    if (h) { const c = SECC[h.type]; inner = `<span style="--c:${c != null ? `var(--r${c})` : 'var(--mut)'}">${esc(t)}</span>`; const y = sty.get(h); g = `<b class="g hd${y ? ' y-' + y.id : ''}">${y ? STYLES[y.id].name : INSTR.has(h.type) ? '' : /Strophe|Teil/.test(h.type) ? 'leer' : 'Wdh.'}</b>`; const w = when2.get(h); if (w) inner += `<em class="tc">${w.map(q => `${fmt(q.a)} · T. ${barNo(q.a)}`).join(', ')}</em>`; }
     else if (l) { inner = marked(t, l); g = `<b class="g${l.off != null ? ' off' : ''}" style="--c:var(--r${l.g % 6})"><i>${l.syl}</i>${l.kind !== 'n' ? `<u class="${l.kind}">${esc(l.letter)}</u>` : ''}</b>`; }
     else if (lay.has(li)) g = '<b class="g hd y-shout">Scream</b>';
     return `<div class="bl${li === caretLi ? ' cur' : ''}${h ? ' h' : ''}">${inner || '​'}${g}</div>`;
   }).join('');
-  ta.scrollTop = 0; fitCheck();
+  ta.scrollTop = 0; fitCheck(); paintPlay(playAt);
 }
 // Sicherheitsnetz: Bricht die Textarea anders um als der Spiegel (iOS hat 3 px Innenabstand), erst ausgleichen, sonst ohne Spiegel weiter
 function fitCheck() {
@@ -161,7 +167,7 @@ document.fonts?.ready.then(() => renderEditor());
 function caretLine() { const ta = $('#lyrics'); return ta.value.slice(0, ta.selectionStart).split('\n').length - 1; }
 function onCaret() {
   const li = caretLine(); if (li === caretLi) return; caretLi = li; radarX = '';
-  $$('#bd .bl.cur').forEach(x => x.classList.remove('cur')); $('#bd').children[li]?.classList.add('cur'); renderRadar();
+  $$('#bd .bl.cur').forEach(x => x.classList.remove('cur')); $('#bd').children[li]?.classList.add('cur'); renderRadar(); if (tl) deck.setCaret(caretPlace());
 }
 ['keyup', 'click', 'focus', 'select'].forEach(ev => $('#lyrics').addEventListener(ev, onCaret));
 document.addEventListener('selectionchange', () => { if (document.activeElement === $('#lyrics')) onCaret(); });
@@ -186,10 +192,13 @@ function cycleStyle(name) {
 function targetOf(l) { const p = A.flat[l.i - 1], S = A.secs.find(s => s.lines.includes(l)); return p && S.lines.includes(p) ? nextTarget(A, p.i) : null; }
 let rWord = '';
 const VOICE = { clean: 'Clean', shout: 'Shout', both: 'Clean + Scream', rap: 'Rap' };
+const LOOPI = '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M17 3l3 3-3 3"/><path d="M4 12v-1a5 5 0 0 1 5-5h11"/><path d="M7 21l-3-3 3-3"/><path d="M20 12v1a5 5 0 0 1-5 5H4"/></svg>';
+// Taktnummer zur Zeit; vor Takt 1 (Auftakt, Intro-Rauschen) zählt Takt 1
+const barNo = t => Math.max(1, posAt(t + 0.01, tl.g).bar);
 function renderRadar() {
   const el = $('#radar'), li = caretLi, l = A.flat.find(x => x.li === li), h = A.secs.find(x => x.hl === li);
   const plus = `<button type="button" class="btn sm" data-rx="ins" aria-expanded="${radarX === 'ins'}">+ Abschnitt</button>`;
-  let main = '', word = '', layerBtn = '';
+  let main = '', word = '', layerBtn = '', loopBtn = '';
   if (li < 0) main = `<p>${A.flat.length ? 'Tipp in eine Zeile: Hier stehen dann Silben, Reim und was die nächste Zeile braucht.' : 'Schreib los. Ein Abschnitt beginnt mit einer Zeile wie [Verse 1]. Scream gleichzeitig zur Zeile: (GROSSBUCHSTABEN IN KLAMMERN) darunter. Nur geschrien: GROSSBUCHSTABEN.'}</p>${plus}`;
   else if (l) {
     const p = partnerOf(l), e = l.kl.end, hits = l.lx.marks.filter(m => m.w), t = l.kind === 'n' ? targetOf(l) : null, aim = t && t.word && t.word !== l.end ? t.word : '';
@@ -204,12 +213,16 @@ function renderRadar() {
     const canLayer = ys && v !== 'rap' && v !== 'shout' && (ys.id === 'mix' || /Refrain|Chorus|Bridge/.test(ys.sec.type));
     layerBtn = !canLayer ? '' : l.lli >= 0 ? '<button type="button" class="btn sm" data-rx="unlayer">Scream weg</button>' : !l.layer.length ? '<button type="button" class="btn sm" data-rx="layer" aria-label="Scream gleichzeitig unter diese Zeile legen">+ Scream</button>' : '';
     const adl = l.ad.filter(w => !l.layer.includes(w)); if (adl.length) tags.push([`Ad-libs: ${adl.join(' ')}`, '']);
-    main = `<span class="num${l.off != null ? ' off' : ''}"><b>${l.syl}</b>Silben</span>${tags.map(([t, c]) => `<span class="tg ${c}">${esc(t)}</span>`).join('')}
+    const pl = placesOf(tl, l), sg = cur(), beats = pl.length ? Math.round((pl[0].x.b - pl[0].x.a) / tl.g.beat) : (BPB[sg.meter] || 4) * (+sg.bars || 2);
+    if (ys && +sg.bpm) { const [lo, hi] = aimOf(aimKind(ys.id, ys.sec.type), beats); tags.splice(l.ref != null ? 1 : 0, 0, [`Ziel ${lo}–${hi} Silben`, l.syl >= lo && l.syl <= hi ? 'ok' : 'warn']); }
+    if (pl.length) loopBtn = `<button type="button" class="tg tm" data-rx="loop" title="Diese Zeile in der Demo loopen" aria-label="Zeile in der Demo bei ${pl.map(q => fmt(q.x.a)).join(', ')}, Takt ${barNo(pl[0].x.a)}. Tippen: loopen">${LOOPI}${pl.map(q => fmt(q.x.a)).join(', ')} · T. ${barNo(pl[0].x.a)}</button>`;
+    main = `<span class="num${l.off != null ? ' off' : ''}"><b>${l.syl}</b>Silben</span>${loopBtn}${tags.map(([t, c]) => `<span class="tg ${c}">${esc(t)}</span>`).join('')}
       <span class="acts2"><button type="button" class="btn sm" data-rx="rh" aria-expanded="${radarX === 'rh'}">Reime</button><button type="button" class="btn sm" data-rx="var">Varianten</button>${layerBtn}${plus}</span>`;
   } else if (h) {
     const n = h.lines.length, avg = n ? h.lines.reduce((a, x) => a + x.syl, 0) / n : 0;
-    const y = R.secs.find(x => x.sec === h);
-    main = `<p><b>${esc(h.name)}</b>: ${n ? `${n} Zeilen, Ø ${num(avg)} Silben, Reimschema ${esc(h.scheme)}` : 'Wiederholung, der Text kommt vom ersten gleichnamigen Abschnitt'}${y ? `. Stil ${STYLES[y.id].name}, ${styleNote(y)}.` : ''}</p>${y ? `<button type="button" class="btn sm y-${y.id}" data-rx="sty" aria-label="Stil von ${esc(h.name)}: ${STYLES[y.id].name}. Tippen wechselt den Stil.">Stil: ${STYLES[y.id].name}</button>` : ''}${plus}`;
+    const y = R.secs.find(x => x.sec === h), gs = tl ? tl.segs.filter(g => g.occ && g.occ.sec === h) : [], per = +cur().bars || 2;
+    const dm = gs.length ? ` In der Demo ${gs.map(g => `${fmt(g.a)}–${fmt(g.b)}`).join(', ')}, ${gs[0].bars} Takte, Platz für etwa ${Math.max(1, Math.round(gs[0].bars / per))} Zeilen à ${per} Takte.` : '';
+    main = `<p><b>${esc(h.name)}</b>: ${n ? `${n} Zeilen, Ø ${num(avg)} Silben, Reimschema ${esc(h.scheme)}` : /Strophe|Teil/.test(h.type) ? 'noch leer, die Zeilen kommen darunter' : 'Wiederholung, der Text kommt vom ersten gleichnamigen Abschnitt'}${y ? `. Stil ${STYLES[y.id].name}, ${styleNote(y)}.` : ''}${dm}</p>${gs.length ? `<button type="button" class="tg tm" data-rx="loop" aria-label="Diesen Abschnitt in der Demo loopen">${LOOPI}${fmt(gs[0].a)} · T. ${barNo(gs[0].a)}</button>` : ''}${y ? `<button type="button" class="btn sm y-${y.id}" data-rx="sty" aria-label="Stil von ${esc(h.name)}: ${STYLES[y.id].name}. Tippen wechselt den Stil.">Stil: ${STYLES[y.id].name}</button>` : ''}${plus}`;
   } else {
     const prev = A.flat.find(x => x.li === li - 1), t = prev ? nextTarget(A, prev.i) : null;
     if (t && !t.done) {
@@ -234,6 +247,7 @@ $('#radar').addEventListener('click', e => {
   if (k === 'var' && l) { selLine = l.i; renderFlow(); setTab('flow'); requestAnimationFrame(() => document.querySelector(`.ln[data-i="${l.i}"]`)?.scrollIntoView({ block: 'center' })); return; }
   if (k === 'layer' && l) { setLine(l.li + 1, `(${l.text.replace(/\([^)]*\)/g, '').replace(/\s+/g, ' ').trim().toLocaleUpperCase(lang() === 'de' ? 'de-DE' : 'en-US')})`, l.li); return; }
   if (k === 'unlayer' && l && l.lli >= 0) { setLine(l.lli, null, l.li); return; }
+  if (k === 'loop') { const c = caretPlace(); if (!c) return; if (c.x) deck.setLoop(c.x.a, c.x.b, true); else deck.select(c.seg.j); if (!deck.playing()) deck.toggle(); return; }
   if (k === 'coachrh' && rWord) { $('#rhymeWord').value = rWord; setTab('coach'); ask('rhyme'); }
 });
 // Zeile einfügen (text) oder löschen (null); der Cursor bleibt am Ende der Zeile, an der geschrieben wird
@@ -466,77 +480,242 @@ $('#play').addEventListener('click', () => {
   }, 25);
 });
 
-/* ---------- Demo (Audio) ---------- */
-const tick = () => new Promise(r => setTimeout(r, 30));
-async function decode(buf) { const AC = window.OfflineAudioContext || window.webkitOfflineAudioContext; const c = new AC(1, 2, 44100); return await new Promise((res, rej) => { const p = c.decodeAudioData(buf, res, rej); if (p && p.then) p.then(res, rej); }); }
-$('#file').addEventListener('change', async e => {
-  const f = e.target.files[0]; if (!f) return; const pl = $('#player');
-  try { pl.src = URL.createObjectURL(f); pl.hidden = false; } catch (err) { /* ohne Player */ }
-  const m = t => { $('#aMsg').textContent = t; }; $('#aRes').innerHTML = '';
+/* ---------- Demo: laden, analysieren, Form, Setting ---------- */
+// Die Datei selbst bleibt auf dem Gerät (IndexedDB, wenn erlaubt). Im Song liegt nur die Analyse samt grober Wellenform.
+const bufKey = s => (s && s.audio ? `${s.id}|${s.audio.file}|${s.audio.size || ''}` : '');
+function toast(t) { const el = $('#toast'); el.textContent = t; el.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => { el.hidden = true; }, 3200); }
+const IDB = (() => { let p = null; return () => p || (p = new Promise((res, rej) => { try { const r = indexedDB.open('textwerk', 1); r.onupgradeneeded = () => r.result.createObjectStore('demos'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); } catch (e) { rej(e); } })); })();
+async function idbPut(id, f) {
   try {
-    m('Datei wird dekodiert …'); await tick(); const ab = await decode(await f.arrayBuffer());
-    const sr = ab.sampleRate, n = ab.length, x = new Float32Array(n);
-    for (let c = 0; c < ab.numberOfChannels; c++) { const d = ab.getChannelData(c); for (let i = 0; i < n; i++) x[i] += d[i] / ab.numberOfChannels; }
-    m('Tempo wird erkannt …'); await tick(); const bpm = Math.round(tempoOf(x, sr));
-    m('Tonart wird erkannt …'); await tick(); const k = keyOf(x, sr); const en = energyOf(x, sr, 96);
-    m('Struktur wird erkannt …'); await tick(); let struct = null; try { struct = bpm ? structureOf(x, sr, bpm, BPB[cur().meter] || 4) : null; } catch (err) { struct = null; }
-    lastAudio = { file: f.name, dur: n / sr, bpm, keyName: k.name, mode: k.mode, alt: k.alt, conf: k.conf, energy: en.v, loud: en.loud, range: en.range, segs: en.segs, feeling: feelingOf(bpm, k.mode, en.range), struct };
-    m(''); renderAudio();
-  } catch (err) { m('Diese Datei konnte nicht gelesen werden. Versuch es mit MP3, WAV oder M4A.'); }
+    const db = await IDB(); await new Promise((res, rej) => { const t = db.transaction('demos', 'readwrite'); t.objectStore('demos').put({ name: f.name, size: f.size, blob: f }, id); t.oncomplete = res; t.onerror = () => rej(t.error); t.onabort = () => rej(t.error); });
+    // höchstens vier Demos auf dem Gerät, die ältesten fliegen raus
+    let L = []; try { L = JSON.parse(localStorage.getItem('textwerk.demos') || '[]'); } catch (e) { L = []; }
+    L = [id, ...L.filter(x => x !== id)]; const out = L.slice(4); L = L.slice(0, 4); try { localStorage.setItem('textwerk.demos', JSON.stringify(L)); } catch (e) { /* egal */ }
+    if (out.length) { const t = db.transaction('demos', 'readwrite'); out.forEach(k => t.objectStore('demos').delete(k)); }
+    return true;
+  } catch (e) { return false; }
+}
+async function idbGet(id) { try { const db = await IDB(); return await new Promise((res, rej) => { const r = db.transaction('demos').objectStore('demos').get(id); r.onsuccess = () => res(r.result || null); r.onerror = () => rej(r.error); }); } catch (e) { return null; } }
+async function decode(ab) { const AC = window.OfflineAudioContext || window.webkitOfflineAudioContext; const c = new AC(1, 2, 44100); return await new Promise((res, rej) => { const p = c.decodeAudioData(ab, res, rej); if (p && p.then) p.then(res, rej); }); }
+function mono(ab) { const n = ab.length, x = new Float32Array(n); for (let c = 0; c < ab.numberOfChannels; c++) { const d = ab.getChannelData(c); for (let i = 0; i < n; i++) x[i] += d[i] / ab.numberOfChannels; } return x; }
+function inWorker(x, sr, bpb, onStep) {
+  return new Promise((res, rej) => {
+    let w; try { w = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' }); } catch (e) { rej(e); return; }
+    const end = () => { clearTimeout(to); w.terminate(); }, to = setTimeout(() => { end(); rej(new Error('Zeitüberschreitung')); }, 240000);
+    w.onmessage = e => { const d = e.data; if (d.step) { onStep(d.step); return; } end(); if (d.done) res(d.done); else rej(new Error(d.error)); };
+    w.onerror = e => { end(); rej(e); };
+    w.postMessage({ x, sr, bpb }, [x.buffer]);
+  });
+}
+const PSTEPS = [['read', 'Datei lesen'], ['tempo', 'Tempo'], ['grid', 'Takt 1'], ['key', 'Tonart'], ['energy', 'Energie'], ['form', 'Form'], ['wave', 'Wellenform']];
+function prog(cur2) {
+  const i = PSTEPS.findIndex(p => p[0] === cur2); $('#prog').hidden = i < 0; if (i < 0) return;
+  $('#pbar').style.width = `${Math.round(((i + 0.5) / PSTEPS.length) * 100)}%`;
+  $('#psteps').innerHTML = PSTEPS.map(([k, t], j) => `<li class="${j < i ? 'ok' : j === i ? 'now' : ''}">${t}</li>`).join('');
+}
+function setBuf(ab, s, detail) { buf = ab; bufFor = bufKey(s); deck.setBuffer(ab, detail || peaksOf(mono(ab), Math.min(48000, Math.ceil(ab.duration * 60)))); }
+// Datei verwenden: gleiche Demo (Länge, Name oder Größe) wird nur verbunden, eine neue analysiert.
+// Neue Fassung mit gleicher Länge (neuer Bounce): Form, Takt 1, Loops und eingeklopfte Zeilen bleiben.
+async function useFile(f, force = false) {
+  const s = cur(); if (!f) return; $('#aMsg').textContent = ''; prog('read'); deck.pause();
+  let ab; try { ab = await decode(await f.arrayBuffer()); } catch (e) { prog(''); $('#aMsg').textContent = 'Diese Datei konnte nicht gelesen werden. WAV, AIFF und MP3 gehen.'; return; }
+  if (cur() !== s) { prog(''); return; }
+  const old = s.audio, sameLen = old && Math.abs(ab.duration - old.dur) < 1;
+  if (sameLen && !force && old.peaks && (f.name === old.file || f.size === old.size)) { old.file = f.name; old.size = f.size; setBuf(ab, s); idbPut(s.id, f); prog(''); touch(); toast(`„${f.name}“ verbunden.`); renderDemo(); return; }
+  const bpb = BPB[s.meter] || 4; let r = null;
+  try { r = await inWorker(mono(ab), ab.sampleRate, bpb, prog); }
+  catch (e) { prog('tempo'); await new Promise(z => setTimeout(z, 40)); try { r = analyzeAll(mono(ab), ab.sampleRate, bpb); } catch (err) { r = null; } }
+  prog(''); if (!r) { $('#aMsg').textContent = 'Die Analyse hat nicht geklappt. Versuch es noch einmal oder mit einer anderen Datei.'; return; }
+  if (cur() !== s) return;
+  const { detail, ...rest } = r, keep = sameLen && old.struct;
+  s.audio = { file: f.name, size: f.size, ...rest, ...(keep ? { struct: old.struct, t0: old.t0 ?? rest.t0 } : {}), at: Date.now() };
+  if (!keep) { s.sync = {}; s.loops = []; }
+  if (r.bpm) s.bpm = String(r.bpm); if (r.keyName) s.key = r.keyName; if (!s.title) s.title = f.name.replace(/\.[^.]+$/, '').replace(/[_]+/g, ' ').trim();
+  setBuf(ab, s, detail); idbPut(s.id, f);
+  ['title', 'bpm', 'key'].forEach(k => { $('#' + k).value = s[k] ?? ''; });
+  touch(); renderHead(); runAnalysis(true); renderDemo();
+  toast(keep ? 'Neue Fassung, gleiche Länge: Form, Loops und Zeilenzeiten bleiben.' : `${r.bpm} BPM, ${r.keyName}. Form erkannt.`);
+  requestAnimationFrame(() => $('#aRes').scrollIntoView({ block: 'start', behavior: 'smooth' }));
+}
+// Gespeicherte Demo dieses Songs vom Gerät holen
+async function attachDemo() {
+  const s = cur(), k = bufKey(s);
+  if (!s.audio) { buf = null; bufFor = ''; deck.setBuffer(null); return; }
+  if (buf && bufFor === k) return; buf = null; bufFor = ''; deck.setBuffer(null);
+  const rec = await idbGet(s.id); if (!rec || cur() !== s || (s.audio.size && rec.size !== s.audio.size)) return;
+  try { const ab = await decode(await rec.blob.arrayBuffer()); if (cur() === s) setBuf(ab, s); } catch (e) { /* dann von Hand verbinden */ }
+}
+$('#file').addEventListener('change', e => { useFile(e.target.files[0]); e.target.value = ''; });
+$('#dkFile').addEventListener('change', e => { useFile(e.target.files[0]); e.target.value = ''; });
+const drop = $('#drop');
+['dragenter', 'dragover'].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add('over'); }));
+['dragleave', 'drop'].forEach(ev => drop.addEventListener(ev, () => drop.classList.remove('over')));
+drop.addEventListener('drop', e => { e.preventDefault(); const f = e.dataTransfer && e.dataTransfer.files[0]; if (f) useFile(f); });
+
+// Zeitplan neu: nach jeder Text- oder Form-Änderung
+function refreshTL() {
+  const s = cur(); tl = s.audio ? timeline(s.audio, A, { meter: s.meter, bars: s.bars, sync: s.sync, lang: lang() }) : null;
+  const show = !!(s.audio && s.audio.dur); $('#dkTop').hidden = $('#dkBody').hidden = !show; document.body.classList.toggle('hasdeck', show);
+  if (show) { $('#dkTop').style.setProperty('--bpm', s.audio.bpm || 120); deck.setData({ dur: s.audio.dur, peaks: s.audio.peaks || [], tl, loops: s.loops || [], caret: caretPlace() }); }
+  $('#dkLinkT').textContent = s.audio ? `„${s.audio.file}“ ist analysiert, aber nicht auf diesem Gerät geladen. Zum Anhören einmal auswählen.` : '';
+}
+const deck = createDeck($('#dkTop'), $('#dkBody'), {
+  onNeedFile: () => { const l = $('#dkLink'); l.hidden = false; l.classList.remove('flash'); void l.offsetWidth; l.classList.add('flash'); },
+  onLine: at => paintPlay(at),
+  onPill: l => goLine(l),
+  onSync: (key, k, t) => { const s = cur(); s.sync = { ...(s.sync || {}), [`${key}#${k}`]: t }; touch(); refreshTL(); renderEditor(); },
+  onLoops: L => { cur().loops = L; touch(); },
+  onSelect: j => { const g = tl && tl.segs[j]; if (!g || !g.occ || (!mq.matches && tab !== 'write')) return; const el = $('#bd').children[g.occ.sec.hl]; if (!el) return; el.scrollIntoView({ block: 'center', behavior: 'smooth' }); el.classList.remove('hit'); void el.offsetWidth; el.classList.add('hit'); },
+  onToast: toast,
 });
-const textSecs = () => A.secs.map(q => ({ type: q.type, name: q.name, n: q.lines.length || (A.first[q.type] ? A.first[q.type].lines.length : 0), empty: !q.lines.length }));
-function barsOf(g, a) { return Math.max(1, Math.round(((g.b - g.a) * a.bpm) / 60 / (BPB[cur().meter] || 4))); }
-function fitText(g, a, t) {
-  const s = cur(), have = barsOf(g, a), per = +s.bars || 2;
-  if (!t) return INSTR.has(g.label) ? `${have} Takte, instrumental` : `${have} Takte, <b>noch kein Text</b> zugeordnet`;
-  if (!t.n) return `${have} Takte, Text: ${esc(t.name)}`;
-  const need = t.n * per, base = `${have} Takte, Text: <b>${esc(t.name)}</b> (${t.n} Zeilen × ${per} = ${need} Takte)`;
-  if (Math.abs(need - have) <= 1) return base + ', passt.';
-  const fits = have % t.n === 0 ? ` ${have / t.n} Takte pro Zeile würden genau passen.` : '';
-  return need < have ? base + `, ${have - need} Takte bleiben frei.${fits}` : base + `, ${need - have} Takte zu viel: kürzen oder weniger Takte pro Zeile.${fits}`;
+function mountDeck() { const home = !mq.matches && tab === 'demo' ? $('#dkDemo') : $('#dkHome'); if ($('#dkTop').parentNode !== home) { home.append($('#dkTop'), $('#dkBody')); deck.redraw(); } }
+new ResizeObserver(() => { const h = $('#dkTop').hidden ? 0 : $('#dkTop').offsetHeight; document.documentElement.style.setProperty('--dkh', h + 'px'); }).observe($('#dkTop'));
+// Während die Demo läuft: aktuelle Zeile im Textblatt
+function paintPlay(at) {
+  const was = playAt; playAt = at;
+  $$('#bd .bl.pl,#bd .bl.plh').forEach(x => x.classList.remove('pl', 'plh'));
+  if (!at || !at.seg) return; const B = $('#bd').children;
+  if (at.seg.occ && at.seg.occ.sec.hl >= 0) B[at.seg.occ.sec.hl]?.classList.add('plh');
+  const el = at.line && B[at.line.l.li]; if (!el) return; el.classList.add('pl');
+  if (was && was.line === at.line) return;
+  const writing = document.activeElement === $('#lyrics'), seen = mq.matches || tab === 'write';
+  if (!writing && seen) { const r = el.getBoundingClientRect(), top = 56 + (parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--dkh')) || 0) + 90; if (r.top < top || r.bottom > innerHeight - 90) el.scrollIntoView({ block: 'center', behavior: 'smooth' }); }
 }
-function skeleton(a) { const names = numbered(a.struct); return a.struct.map((g, i) => `[${g.label === 'Refrain' && a.struct.slice(0, i).some(x => x.label === 'Refrain') ? 'Refrain' : names[i]}]`).join('\n\n') + '\n'; }
-function structHTML(a) {
-  if (!a.struct) return a.file ? '<p class="hint" style="margin-top:18px">Für die Struktur-Erkennung lade die Datei bitte noch einmal. Die Aufnahme muss mindestens 8 Takte lang sein.</p>' : '';
-  const names = numbered(a.struct), map = alignSections(textSecs(), a.struct), T = textSecs(), total = a.struct[a.struct.length - 1].b || 1;
-  const tl = a.struct.map((g, i) => `<div class="t-${esc(g.label)}" style="flex:${((g.b - g.a) / total).toFixed(4)}" title="${esc(names[i])} ${fmt(g.a)}–${fmt(g.b)}">${esc(names[i])}</div>`).join('');
-  const rows = a.struct.map((g, i) => `<div class="srow"><span class="tm">${fmt(g.a)}–${fmt(g.b)}</span><label><span class="sr">Abschnitt ${i + 1}</span><select class="f" data-sl="${i}">${LABELS.map(L => `<option${L === g.label ? ' selected' : ''}>${L}</option>`).join('')}</select></label><div class="fit">${fitText(g, a, map[i] >= 0 ? T[map[i]] : null)}</div></div>`).join('');
-  const empty = !(cur().lyrics || '').trim();
-  return `<div class="struct"><h3>Struktur</h3><p class="hint">Automatisch erkannt. Stimmt ein Name nicht, korrigiere ihn: Die Zuordnung zu deinen Textabschnitten rechnet sofort neu.</p>
-  <div class="tl" aria-label="Song-Struktur">${tl}</div><div class="ax"><span>0:00</span><span>${fmt(total)}</span></div>${rows}
-  <div class="row">${empty ? '<button class="btn" type="button" id="skelHere">Gerüst in diesen Song übernehmen</button>' : ''}<button class="btn" type="button" id="skelNew">Neuen Song mit diesem Gerüst anlegen</button></div></div>`;
+// Eine Zeile im Textblatt ansteuern
+function goLine(l) {
+  setTab('write'); const ta = $('#lyrics'), L = ta.value.split('\n'), c = L.slice(0, l.li).join('\n').length + (l.li ? 1 : 0) + L[l.li].length;
+  if (mq.matches || document.activeElement === ta) ta.focus({ preventScroll: true }); ta.setSelectionRange(c, c); onCaret(); $('#bd').children[l.li]?.scrollIntoView({ block: 'center', behavior: 'smooth' });
 }
-function renderAudio() {
-  const s = cur(), a = lastAudio || s.audio, box = $('#aRes'); if (!a) { box.innerHTML = ''; return; } const fresh = !!lastAudio;
-  const tl = bpm => (bpm < 88 ? 'langsam' : bpm < 122 ? 'mittel' : 'schnell');
-  const segs = (a.segs || []).map(([x, y]) => `${fmt(x)}–${fmt(y)}`).join(', ');
-  let fit = ''; const dd = A && a.bpm ? (A.stats.play * A.beats * 60) / a.bpm : 0;
-  if (dd) fit = `Mit ${a.bpm} BPM und ${s.bars} ${+s.bars > 1 ? 'Takten' : 'Takt'} pro Zeile füllt dein Text etwa ${fmt(dd)} von ${fmt(a.dur)}` + (dd < a.dur * 0.6 ? '. Viel Raum für Intro, Soli oder weitere Wiederholungen.' : dd > a.dur * 1.05 ? '. Mehr Text als Musik: kürzen oder mehr Takte pro Zeile?' : '.');
-  box.innerHTML = `${fresh ? '' : `<p class="hint">Gespeicherte Analyse von „${esc(a.file)}“. Lade die Datei erneut, um sie anzuhören.</p>`}
-  <div class="stats"><div class="st"><b>${esc(a.bpm)} BPM</b><span>Tempo, ${tl(a.bpm)}</span><div class="half"><button type="button" data-tm="0.5" aria-label="Halbes Tempo">½</button><button type="button" data-tm="2" aria-label="Doppeltes Tempo">×2</button></div></div>
-  <div class="st"><b>${esc(a.keyName)}</b><span>Tonart, Sicherheit ${esc(a.conf)}${a.conf !== 'hoch' ? `, evtl. ${esc(a.alt)}` : ''}</span></div><div class="st"><b>${fmt(a.dur)}</b><span>Länge</span></div><div class="st"><b>${esc(a.range)} dB</b><span>Dynamik-Spanne</span></div></div>
-  <div class="en" aria-label="Energieverlauf">${(a.energy || []).map((v, i) => `<i class="${a.loud && a.loud[i] ? 'l' : ''}" style="height:${Math.round(v * 100)}%"></i>`).join('')}</div><div class="ax"><span>0:00</span><span>Energieverlauf, rot: laute Passagen</span><span>${fmt(a.dur)}</span></div>
-  ${segs ? `<p class="hint">Laute Passagen, oft Refrain oder Höhepunkt: ${esc(segs)}</p>` : ''}
-  ${structHTML(a)}
-  <div class="feel"><span>Musikalisches Feeling (Schätzung)</span><h3>${esc(a.feeling)}</h3><p>${fit ? esc(fit) : 'Schreib Text, dann schätze ich ab, wie viel vom Song er füllt.'}</p></div>
-  <div class="row">${fresh ? '<button class="btn pri" type="button" id="apply">Tempo, Tonart und Struktur übernehmen</button>' : ''}<button class="btn" type="button" id="toCoach">Feeling-Check im Coach</button></div>`;
+// Cursor im Text → Markierung in der Timeline
+function caretPlace() {
+  if (!tl) return null; const l = A.flat.find(x => x.li === caretLi); if (l) { const p = placesOf(tl, l); const near = p.find(q => deck.pos() >= q.seg.a && deck.pos() < q.seg.b) || p[0]; return near ? { seg: near.seg, l, x: near.x } : null; }
+  let h = null; for (const s of A.secs) if (s.hl >= 0 && s.hl <= caretLi) h = s; if (!h) return null;
+  const seg = tl.segs.find(g => g.occ && g.occ.sec === h); return seg ? { seg, l: null } : null;
 }
+document.addEventListener('keydown', e => {
+  if (sheet || !$('#dkTop') || $('#dkTop').hidden || e.target.closest('input,textarea,select,[contenteditable]') || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (e.key === ' ' && !e.target.closest('button')) { e.preventDefault(); deck.toggle(); }
+  else if (e.key === 'l' || e.key === 'L') { e.preventDefault(); $('#dkLoop').click(); }
+});
+
+/* Schritt 1: Demo und Form */
+const LBL = l => showLabel(l, lang());
+function renderDemo() {
+  const s = cur(), a = s.audio, br = s.brief || {};
+  $$('#steps [data-step]').forEach(b => { const k = b.dataset.step, done = k === 'demo' ? !!a : k === 'set' ? !!br.done : false; b.classList.toggle('done', done); b.setAttribute('aria-current', k === step ? 'step' : 'false'); });
+  $('#stDemo').hidden = step !== 'demo'; $('#stSet').hidden = step !== 'set';
+  $('#dropT').textContent = a ? 'Neue Fassung laden' : 'Bounce aus Logic laden';
+  $('#drop').classList.toggle('small', !!a); $('#skipDemo').hidden = !!a;
+  if (step === 'set') { renderSet(); return; }
+  if (!a) { $('#aRes').innerHTML = ''; return; }
+  const T = gridOf(a.bpm, a.t0, s.meter), names = segNames(a.struct || [], lang()), occ = occurrences(A), map = a.struct ? mapSegs(a.struct, occ) : [];
+  const tm = bpm => (bpm < 90 ? 'langsam' : bpm < 125 ? 'mittel' : 'schnell'), half = a.bpm >= 130 ? `, Half-Time ${Math.round(a.bpm / 2)}` : '';
+  const rows = (a.struct || []).map((g, j) => {
+    const m = map[j], bars = barsIn(g.a, g.b, T), o = m >= 0 ? occ[m] : null, n = o ? o.lines.length : 0, per = +s.bars || 2;
+    const fit = !o ? (/Intro|Outro|Solo/.test(g.label) ? 'instrumental' : 'noch kein Text') : !n ? `Text: ${o.sec.name}, noch leer` : Math.abs(n * per - bars) <= 1 ? `${n} Zeilen × ${per} Takte, passt` : n * per < bars ? `${n} Zeilen, ${bars - n * per} Takte frei` : `${n} Zeilen, ${n * per - bars} Takte zu viel`;
+    return `<li class="fr" style="--c:${segColor(g.label)}"><button type="button" class="fp" data-fp="${j}" aria-label="${esc(names[j])} loopen und abspielen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l11-6.5z" fill="currentColor"/></svg></button>
+      <div class="fm"><b>${esc(names[j])}</b><span>${fmt(g.a)}–${fmt(g.b)} · ${bars} Takte · ${esc(fit)}</span></div>
+      <label><span class="sr">Art von ${esc(names[j])}</span><select class="f" data-fl="${j}">${LABELS.map(L => `<option value="${L}"${L === g.label ? ' selected' : ''}>${esc(LBL(L))}</option>`).join('')}</select></label>
+      <label><span class="sr">Text für ${esc(names[j])}</span><select class="f" data-ft="${j}"><option value="">Text: automatisch${!g.txt && o ? ` (${esc(o.sec.name)})` : ''}</option><option value="-"${g.txt === '-' ? ' selected' : ''}>ohne Text</option>${occ.map(q => `<option value="${esc(q.key)}"${g.txt === q.key ? ' selected' : ''}>Text: ${esc(q.sec.name)}${q.key.endsWith('@1') ? '' : ` (${q.key.split('@')[1]}.)`}</option>`).join('')}</select></label>
+      <span class="fx"><button type="button" class="btn sm" data-fs="${j}">Am Playhead teilen</button>${j < a.struct.length - 1 ? `<button type="button" class="btn sm" data-fm="${j}">Mit nächstem verbinden</button>` : ''}</span></li>`;
+  }).join('');
+  $('#aRes').innerHTML = `<div class="kv">
+    <div class="st"><b>${esc(a.bpm)}</b><span>BPM, ${tm(a.bpm)}${half}</span><div class="half"><button type="button" data-tm="0.5" aria-label="Halbes Tempo">½</button><button type="button" data-tm="2" aria-label="Doppeltes Tempo">×2</button></div></div>
+    <div class="st"><b>${esc(a.keyName)}</b><span>Tonart, Sicherheit ${esc(a.conf)}${a.conf !== 'hoch' ? `, evtl. ${esc(a.alt)}` : ''}</span></div>
+    <div class="st"><b>${num(a.t0 || 0, 2)} s</b><span>Takt 1</span><div class="half"><button type="button" data-t0="ph" title="Takt 1 auf die Abspielposition setzen">Auf Playhead</button></div></div>
+    <div class="st"><b>${fmt(a.dur)}</b><span>${esc(s.meter || '4/4')}, Dynamik ${esc(a.range)} dB</span></div></div>
+    ${buf ? '' : '<p class="hint">Zum Anhören die Datei einmal auswählen, oben im Deck oder hier mit „Neue Fassung laden“. Gleiche Länge und gleicher Name verbinden nur, ohne neu zu analysieren.</p>'}
+    ${a.struct ? `<div class="formh"><h3>Form</h3><p class="hint">Automatisch erkannt. Namen, Grenzen und Text-Zuordnung kannst du korrigieren. ▶ loopt einen Abschnitt.</p></div><ol class="form">${rows}</ol>` : '<p class="hint">Keine Form erkannt: Die Aufnahme braucht ein klares Tempo und mindestens 8 Takte.</p>'}
+    <div class="row cta"><button class="btn pri" type="button" id="toSet">Weiter: Einschätzung und Setting</button><button class="btn" type="button" id="reAn"${buf ? '' : ' disabled'}>Neu analysieren</button></div>`;
+}
+function editStruct(fn) { const s = cur(); fn(s.audio.struct); touch(); refreshTL(); renderEditor(); renderDemo(); }
 $('#aRes').addEventListener('click', e => {
-  const s = cur(), a = lastAudio || s.audio; if (!a) return;
-  const t = e.target.closest('[data-tm]');
-  if (t) { a.bpm = Math.round(a.bpm * +t.dataset.tm); a.feeling = feelingOf(a.bpm, a.mode, a.range); if (a === s.audio) touch(); renderAudio(); return; }
-  if (e.target.id === 'apply' && lastAudio) { s.bpm = String(lastAudio.bpm); s.key = lastAudio.keyName; s.audio = JSON.parse(JSON.stringify(lastAudio)); $('#bpm').value = s.bpm; $('#key').value = s.key; touch(); renderHead(); runAnalysis(true); renderAudio(); $('#aMsg').textContent = 'Übernommen. Tempo, Tonart, Struktur und Feeling fließen jetzt in Flow, Check und Coach ein.'; }
-  if (e.target.id === 'skelHere') { autoVersion(s, s.lyrics); s.lyrics = skeleton(a); $('#lyrics').value = s.lyrics; if (lastAudio) { s.bpm = String(a.bpm); s.key = a.keyName; s.audio = JSON.parse(JSON.stringify(a)); $('#bpm').value = s.bpm; $('#key').value = s.key; } touch(); renderHead(); runAnalysis(true); renderAudio(); setTab('write'); }
-  if (e.target.id === 'skelNew') { flush(); const n = { ...blank(), title: (a.file || '').replace(/\.[^.]+$/, ''), lyrics: skeleton(a), bpm: String(a.bpm), key: a.keyName, meter: s.meter, audio: JSON.parse(JSON.stringify(a)) };
-    for (const [k, v] of Object.entries(songs)) if (v.sample) delete songs[k]; songs[n.id] = n; loadSong(n.id, true); if (store) dbWrite(n.id); setTab('write'); $('#lyrics').focus(); }
-  if (e.target.id === 'toCoach') { if (lastAudio && !s.audio) { s.audio = JSON.parse(JSON.stringify(lastAudio)); touch(); } setTab('coach'); ask('feeling'); }
+  const s = cur(), a = s.audio; if (!a) return; const T = gridOf(a.bpm, a.t0, s.meter), b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.tm) { a.bpm = Math.round(a.bpm * +b.dataset.tm); s.bpm = String(a.bpm); $('#bpm').value = s.bpm; a.feeling = feelingOf(a.bpm, a.mode, a.range); touch(); renderHead(); runAnalysis(true); renderDemo(); return; }
+  if (b.dataset.t0) { a.t0 = +deck.pos().toFixed(3); touch(); refreshTL(); renderDemo(); toast(`Takt 1 liegt jetzt bei ${num(a.t0, 2)} s.`); return; }
+  if (b.dataset.fp) { setTab(mq.matches ? 'demo' : tab); deck.select(+b.dataset.fp, true); return; }
+  if (b.dataset.fs) { const j = +b.dataset.fs, g = a.struct[j], t = snapTo(deck.pos(), T, T.bar); if (!(t > g.a + T.bar * 0.5 && t < g.b - T.bar * 0.5)) { toast('Spring erst mit dem Playhead in diesen Abschnitt, an die Stelle, wo der neue beginnt.'); return; } editStruct(S => S.splice(j, 1, { ...g, b: +t.toFixed(2), txt: undefined }, { ...g, a: +t.toFixed(2), txt: undefined })); return; }
+  if (b.dataset.fm) { const j = +b.dataset.fm; editStruct(S => { S[j] = { ...S[j], b: S[j + 1].b }; S.splice(j + 1, 1); }); return; }
+  if (b.id === 'toSet') { step = 'set'; renderDemo(); window.scrollTo({ top: 0, behavior: 'smooth' }); return; }
+  if (b.id === 'reAn' && buf) { reanalyze(); }
 });
+async function reanalyze() {
+  const s = cur(); if (!buf) return; prog('tempo'); let r = null;
+  try { r = await inWorker(mono(buf), buf.sampleRate, BPB[s.meter] || 4, prog); } catch (e) { try { r = analyzeAll(mono(buf), buf.sampleRate, BPB[s.meter] || 4); } catch (err) { r = null; } }
+  prog(''); if (!r || cur() !== s) return; const { detail, ...rest } = r; s.audio = { ...s.audio, ...rest }; s.bpm = String(r.bpm); $('#bpm').value = s.bpm; deck.setBuffer(buf, detail); touch(); renderHead(); runAnalysis(true); renderDemo(); toast('Neu analysiert.');
+}
 $('#aRes').addEventListener('change', e => {
-  const sl = e.target.closest('[data-sl]'); if (!sl) return; const s = cur(), a = lastAudio || s.audio; if (!a || !a.struct) return;
-  a.struct[+sl.dataset.sl].label = sl.value;
-  if (a === s.audio) touch(); else if (s.audio && s.audio.file === a.file) { s.audio.struct = JSON.parse(JSON.stringify(a.struct)); touch(); }
-  renderAudio();
+  const sel = e.target; const s = cur(); if (!s.audio || !s.audio.struct) return;
+  if (sel.dataset.fl) editStruct(S => { S[+sel.dataset.fl].label = sel.value; });
+  if (sel.dataset.ft != null) editStruct(S => { const g = S[+sel.dataset.ft]; if (sel.value) g.txt = sel.value; else delete g.txt; });
 });
+$('#steps').addEventListener('click', e => { const b = e.target.closest('[data-step]'); if (!b) return; const k = b.dataset.step; if (k === 'write') { setTab('write'); return; } step = k; renderDemo(); });
+$('#noDemo').addEventListener('click', () => { step = 'set'; renderDemo(); });
+
+/* Schritt 2: Einschätzung und Setting */
+const brief = s => (s.brief = { feel: [], feelTxt: '', genres: [], voice: 'layer', persp: '', note: '', ai: '', aiAt: 0, done: false, ...(s.brief || {}) });
+function renderSet() {
+  const s = cur(), b = brief(s), a = s.audio, x = a ? assess(a, { meter: s.meter, bars: s.bars, voice: b.voice, genres: b.genres, lang: lang() }) : null;
+  const as = !x ? `<section class="card asx"><h3>Einschätzung</h3><p class="hint">Ohne Demo gibt es keine Einschätzung aus dem Audio. Lad im ersten Schritt einen Bounce, dann schätzt Textwerk Stil, Feeling und Textplan ab. Das Setting unten kannst du trotzdem festlegen.</p></section>`
+    : `<section class="card asx"><header><h3>Einschätzung</h3><span>aus Tempo, Tonart, Dynamik und Form</span></header>
+      <div class="gn">${x.genres.map(g => `<div class="gr"><span>${esc(g.n)}</span><i style="--w:${g.p}%"></i><b>${g.p} %</b></div>`).join('')}</div>
+      <ul class="nt">${x.notes.map(n => `<li>${esc(n)}</li>`).join('')}</ul>
+      ${x.plan.length ? `<h4>Textplan</h4><div class="plan" role="table" aria-label="Textplan">${x.plan.map(p => `<div class="plr" role="row" style="--c:${segColor(a.struct[p.j].label)}"><b role="cell">${esc(p.name)}</b><span role="cell">${fmt(p.a)} · ${p.bars} T.</span><span role="cell">${esc(p.voice)}</span>${p.kind ? `<span role="cell">${p.lines} Zeilen à ${p.syl[0]}–${p.syl[1]} Silben</span>` : ''}</div>`).join('')}</div>` : ''}
+      <p class="fine">Gitarrensound, Beats und Stimme hört die App nicht. Die Nähe zu Genres ist eine Schätzung aus Tempo, Tonart, Dynamik und Form. Entscheiden tust du unten.</p></section>`;
+  const ai = `<section class="card aix"><header><h3>Einschätzung vom Coach</h3>${sampleFn ? `<button class="btn sm" type="button" id="aiRun"${aiBusy ? ' disabled' : ''}>${b.ai ? 'Neu einschätzen' : 'Einschätzen'}</button>` : ''}</header><div class="md" id="aiTxt">${b.ai ? md(b.ai) : aiBusy ? '<p class="think">Hört sich die Zahlen an …</p>' : sampleFn ? '<p class="hint">Der Coach liest Analyse, Form und dein Setting und schätzt Stil, Feeling und Textplan ein. Er hört die Demo nicht, er arbeitet mit den Zahlen.</p>' : '<p class="hint">Der KI-Coach ist in dieser Ansicht nicht verfügbar. Die Einschätzung oben kommt ohne ihn aus.</p>'}</div></section>`;
+  $('#assess').innerHTML = as + ai;
+  const sug = new Set(x ? x.feel : []), gsug = new Set(x ? x.genres.slice(0, 1).map(g => g.n) : []);
+  const chips = (L, sel, attr, sg) => L.map(v => `<button type="button" class="chip tg2${sg && sg.has(v) ? ' sug' : ''}" data-${attr}="${esc(v)}" aria-pressed="${sel.includes(v)}">${esc(v)}</button>`).join('');
+  const opts = (O, v, attr) => Object.entries(O).map(([k, t]) => `<button type="button" class="opt" data-${attr}="${k}" aria-pressed="${v === k}">${esc(t)}</button>`).join('');
+  $('#brief').innerHTML = `<h3>Dein Blick auf den Song</h3><p class="hint">Was hörst du, was soll er erzählen? Das geht in den Coach, die Messlatte bleibt bei den Regeln. Markiert mit Punkt: Vorschlag aus der Analyse.</p>
+    <fieldset><legend>Welches Feeling hörst du? <small>bis zu drei</small></legend><div class="chips">${chips(FEELS, b.feel, 'feel', sug)}</div><label class="sr" for="bFeel">Feeling in eigenen Worten</label><input class="f" id="bFeel" value="${esc(b.feelTxt)}" placeholder="In eigenen Worten, z. B. „wie 4 Uhr nachts an der Tankstelle“" autocomplete="off"></fieldset>
+    <fieldset><legend>Was steckt stilistisch drin?</legend><div class="chips">${chips(GENRES, b.genres, 'gen', gsug)}</div></fieldset>
+    <fieldset><legend>Refrain</legend><div class="opts">${opts(VOICES, b.voice, 'voice')}</div></fieldset>
+    <fieldset><legend>Perspektive</legend><div class="opts">${opts(PERSP, b.persp, 'persp')}</div></fieldset>
+    <fieldset><legend>Sprache</legend><div class="opts">${opts({ en: 'Englisch', de: 'Deutsch' }, s.lang || 'en', 'lng')}</div></fieldset>
+    <label class="fl">Worum geht es?<input class="f" id="bTheme" value="${esc(s.mood)}" placeholder="Person, Ort, Moment. Z. B. „mein Bruder, die letzte Nacht im Krankenhaus“" autocomplete="off"></label>
+    <label class="fl">Was soll der Song mit dir machen?<textarea class="f" id="bNote" rows="3" placeholder="Z. B. „wütend anfangen, im Refrain loslassen, im Breakdown nicht mehr verzeihen“">${esc(b.note)}</textarea></label>
+    <div class="row cta"><button class="btn pri" type="button" id="bGo">${b.done ? 'Zurück zum Text' : 'Setting übernehmen und texten'}</button></div>`;
+  if (x && sampleFn && !b.ai && !aiBusy && !b.aiTried) { b.aiTried = true; aiAssess(); }
+}
+$('#brief').addEventListener('click', e => {
+  const s = cur(), b = brief(s), t = e.target.closest('button'); if (!t) return;
+  const tog = (arr, v, max) => (arr.includes(v) ? arr.filter(q => q !== v) : [...arr, v].slice(-max));
+  if (t.dataset.feel) b.feel = tog(b.feel, t.dataset.feel, 3);
+  else if (t.dataset.gen) b.genres = tog(b.genres, t.dataset.gen, 7);
+  else if (t.dataset.voice) b.voice = t.dataset.voice;
+  else if (t.dataset.persp) b.persp = b.persp === t.dataset.persp ? '' : t.dataset.persp;
+  else if (t.dataset.lng) { s.lang = t.dataset.lng; $('#lang').value = s.lang; runAnalysis(true); refreshTL(); renderHead(); }
+  else if (t.id === 'bGo') { startWriting(); return; } else return;
+  touch(); renderSet();
+});
+$('#brief').addEventListener('input', e => {
+  const s = cur(), b = brief(s);
+  if (e.target.id === 'bFeel') b.feelTxt = e.target.value.slice(0, 200); else if (e.target.id === 'bNote') b.note = e.target.value.slice(0, 1200);
+  else if (e.target.id === 'bTheme') { s.mood = e.target.value.slice(0, 200); $('#mood').value = s.mood; renderHead(); } else return;
+  touch();
+});
+$('#assess').addEventListener('click', e => { if (e.target.id === 'aiRun') aiAssess(); });
+$('#brief').addEventListener('submit', e => e.preventDefault());
+// Setting fertig: Gerüst aus der Form, Cursor in den ersten Text-Abschnitt, dessen Stelle loopt
+function startWriting() {
+  const s = cur(), b = brief(s); b.done = true; let first = null;
+  if (!(s.lyrics || '').trim() && s.audio && s.audio.struct) { s.lyrics = skeletonOf(s.audio.struct, lang()); $('#lyrics').value = s.lyrics; }
+  touch(); runAnalysis(true); setTab(mq.matches ? 'flow' : 'write');
+  if (tl) first = tl.segs.find(g => g.occ && !/Intro|Outro|Solo/.test(g.label));
+  const ta = $('#lyrics'), L = ta.value.split('\n'), hl = first ? first.occ.sec.hl : -1;
+  if (hl >= 0) { if (L[hl + 1] !== '') { L.splice(hl + 1, 0, ''); ta.value = L.join('\n'); ta.dispatchEvent(new Event('input')); } const c = L.slice(0, hl + 1).join('\n').length + 1; ta.focus({ preventScroll: true }); ta.setSelectionRange(c, c); onCaret(); deck.select(first.j); }
+  else ta.focus();
+  window.scrollTo({ top: 0 });
+}
+const ASSESS = 'Schätze die Demo ein, bevor der Text entsteht. Du hörst sie nicht: Du siehst die automatische Analyse (Tempo, Takt-Raster, Tonart, Dynamik, Energie, Form mit Takten) und das Setting des Songwriters. Arbeite damit, ohne dich lange dafür zu entschuldigen. Gliedere so: ### Stil (wo der Song von Tempo, Tonart, Dynamik und Form her steht, welche der genannten Referenzen in Haltung und Technik passen, ob Half-Time-Refrains naheliegen); ### Feeling (was die Musik nahelegt, und wo sie dem Setting des Songwriters widerspricht oder es stützt); ### Textplan (pro Abschnitt eine Zeile: Stimme Clean, Clean + Scream gleichzeitig, Shout oder Rap, Zeilenzahl, Silben pro Zeile, wo der Refrain am breitesten werden kann, wo ein Wechsel als Akzent sitzt); ### 3 Fragen an mich, die das Thema konkret machen (eine Person, ein Ort, ein Moment). Höchstens 260 Wörter.';
+function paintAI() { const el = $('#aiTxt'); if (el) el.innerHTML = cur().brief.ai ? md(cur().brief.ai) : '<p class="think">Hört sich die Zahlen an …</p>'; const r = $('#aiRun'); if (r) r.disabled = aiBusy; }
+async function aiAssess() {
+  if (!sampleFn || aiBusy) return; const s = cur(), b = brief(s); aiBusy = true; b.ai = ''; paintAI();
+  try { const r = await sampleFn(rules() + '\n\n' + context(true) + '\nAUFGABE:\n' + ASSESS, { cache: false, onText: ({ text }) => { b.ai = text; if (cur() === s) paintAI(); } }); b.ai = r.text || b.ai; }
+  catch (err) { const c = err && err.code; if (c === 'not_granted') { sampleFn = null; b.ai = ''; } else b.ai = c === 'rate_limited' ? 'Gerade zu viele Anfragen. Versuch es gleich noch einmal.' : (err && err.text) || 'Das hat nicht geklappt. Versuch es gleich noch einmal.'; }
+  aiBusy = false; b.ai = (b.ai || '').slice(0, 6000); b.aiAt = Date.now(); touch(s); if (cur() === s && step === 'set') renderSet();
+}
 
 /* ---------- Coach ---------- */
 function renderLineSel() {
@@ -545,19 +724,27 @@ function renderLineSel() {
   if (v && A.flat[+v]) sel.value = v;
 }
 $('#lineSel').addEventListener('change', () => { const l = A.flat[+$('#lineSel').value]; if (l) $('#rhymeWord').value = l.end; });
-function context() {
+function context(forAssess = false) {
   const s = cur(), bpb = BPB[s.meter] || 4, b = +s.bars || 2, sty = new Map(R.secs.map(x => [x.sec, x]));
   let o = `SONG: „${s.title || 'Ohne Titel'}“\nSprache der Lyrics: ${s.lang === 'en' ? 'Englisch' : 'Deutsch'}\n`;
   if (R.secs.length) o += `Stile der Abschnitte (Genres gemischt): ${R.secs.map(x => `${x.sec.name} ${STYLES[x.id].long}`).join(', ')}\n`;
   o += +s.bpm ? `Tempo: ${s.bpm} BPM, ${s.meter}, ${b} Takt(e) pro Zeile = ${bpb * b} Schläge ≈ ${num((bpb * b * 60) / s.bpm)} s pro Zeile\n` : 'Tempo: noch nicht angegeben\n';
   if (s.key) o += `Tonart: ${s.key}\n`; if (s.mood) o += `Thema/Stimmung laut Songwriter: ${s.mood}\n`;
-  const a = lastAudio || s.audio;
-  if (a) {
-    o += `Audio-Analyse der Demo: ca. ${a.bpm} BPM, ${a.keyName}, Länge ${fmt(a.dur)}, Dynamik-Spanne ${a.range} dB, laute Passagen ${(a.segs || []).map(([x, y]) => fmt(x) + '–' + fmt(y)).join(', ') || '–'}, Feeling-Schätzung: ${a.feeling}\n`;
-    if (a.struct) { const names = numbered(a.struct), map = alignSections(textSecs(), a.struct), T = textSecs(); o += 'Struktur der Demo: ' + a.struct.map((g, i) => `${names[i]} ${fmt(g.a)}–${fmt(g.b)} (${barsOf(g, a)} Takte${map[i] >= 0 ? `, Text: ${T[map[i]].name}` : ''})`).join(' · ') + '\n'; }
+  const a = s.audio, br = s.brief;
+  if (br && (br.feel.length || br.feelTxt || br.genres.length || br.note || br.persp || br.done)) {
+    o += `SETTING DES SONGWRITERS: Feeling ${[...br.feel, br.feelTxt].filter(Boolean).join(', ') || 'offen'}; Stil-Zutaten ${br.genres.join(', ') || 'offen'}; Refrain ${VOICES[br.voice] || 'offen'}; Perspektive ${PERSP[br.persp] || 'offen'}${br.note ? `; was der Song machen soll: ${br.note}` : ''}\n`;
   }
+  if (a) {
+    o += `Audio-Analyse der Demo „${a.file}“: ca. ${a.bpm} BPM, ${a.keyName} (Sicherheit ${a.conf}${a.conf !== 'hoch' ? `, evtl. ${a.alt}` : ''}), Länge ${fmt(a.dur)}, Takt 1 bei ${num(a.t0 || 0, 2)} s, Dynamik-Spanne ${a.range} dB, laute Passagen ${(a.segs || []).map(([x, y]) => fmt(x) + '–' + fmt(y)).join(', ') || '–'}, Feeling-Schätzung: ${a.feeling}\n`;
+    if (tl) o += 'ZEITPLAN DER DEMO (Abschnitt, Zeit, Takte, Text): ' + tl.segs.map(g => `${g.name} ${fmt(g.a)}–${fmt(g.b)} (${g.bars} Takte, ${g.occ ? `Text [${g.occ.sec.name}], ${g.lines.length} Zeilen` : /Intro|Outro|Solo/.test(g.label) ? 'instrumental' : 'noch ohne Text'})`).join(' · ') + '\n';
+    if (forAssess) {
+      const x = assess(a, { meter: s.meter, bars: s.bars, voice: br && br.voice, genres: br && br.genres, lang: lang() });
+      o += `Grobe Schätzung der App: Nähe ${x.genres.slice(0, 4).map(g => `${g.n} ${g.p} %`).join(', ')}. ${x.notes.join(' ')}\nFaustregel-Textplan: ${x.plan.map(q => `${q.name} ${q.bars} Takte: ${q.kind ? `${q.voice}, ${q.lines} Zeilen à ${q.syl[0]}–${q.syl[1]} Silben` : q.voice}`).join(' · ')}\n`;
+    }
+  }
+  if (br && br.ai && !forAssess) o += `Deine frühere Einschätzung der Demo (Auszug): ${br.ai.replace(/\s+/g, ' ').slice(0, 900)}\n`;
   o += '\nTEXT mit automatischer Analyse (Silben, Reimgruppe, Betonung x/X, Endvokal; alles geschätzt; Text in Klammern = Ad-lib; Zeilen in GROSSBUCHSTABEN = nur Shout/Scream; „Scream gleichzeitig“ = Scream-Layer unter der Clean-Zeile, im Lyric-Sheet als (GROSSBUCHSTABEN IN KLAMMERN) darunter; sonst clean gesungen bzw. gerappt):\n';
-  A.secs.forEach(sec => { const y = sty.get(sec); o += `[${sec.name}]${y ? `   (Stil: ${STYLES[y.id].long}${y.id === 'mix' && y.all ? ', alle Clean-Zeilen mit Scream gleichzeitig' : ''})` : ''}\n`; if (!sec.lines.length) o += '(Wiederholung)\n'; sec.lines.forEach(l => { const e = l.kl.end; o += `${l.text}   (${l.syl} S., ${l.letter}, ${l.pat}${e ? `, Endvokal ${s.lang === 'en' ? `in „${e.w}“` : e.v} ${CL[e.cls]}` : ''}${y && y.id === 'mix' ? `, ${VOICE[voiceOf(l, y.id, y.all)]}` : ''}${l.layer.length ? `, Scream gleichzeitig: „${l.layer.join(' ')}“` : ''}${l.kl.clus.length ? ', Konsonantenhäufung: ' + l.kl.clus.join('; ') : ''})\n`; }); });
+  A.secs.forEach(sec => { const y = sty.get(sec); o += `[${sec.name}]${y ? `   (Stil: ${STYLES[y.id].long}${y.id === 'mix' && y.all ? ', alle Clean-Zeilen mit Scream gleichzeitig' : ''})` : ''}\n`; if (!sec.lines.length) o += /Strophe|Teil/.test(sec.type) ? '(noch leer)\n' : '(Wiederholung)\n'; sec.lines.forEach(l => { const e = l.kl.end; o += `${l.text}   (${l.syl} S., ${l.letter}, ${l.pat}${e ? `, Endvokal ${s.lang === 'en' ? `in „${e.w}“` : e.v} ${CL[e.cls]}` : ''}${y && y.id === 'mix' ? `, ${VOICE[voiceOf(l, y.id, y.all)]}` : ''}${l.layer.length ? `, Scream gleichzeitig: „${l.layer.join(' ')}“` : ''}${l.kl.clus.length ? ', Konsonantenhäufung: ' + l.kl.clus.join('; ') : ''})\n`; }); });
   if (!A.flat.length) o += '(noch kein Text)\n';
   const W = [...A.warn, ...A.kwarn]; if (W.length) o += '\nAuffälligkeiten laut Analyse:\n' + W.map(w => '- ' + w.t).join('\n') + '\n';
   if (R.total) o += `\nMESSLATTE (automatisch, jeder Abschnitt nach seinem Stil, ${R.ok} von ${R.total} auf Niveau):\n` + R.crit.map(c => `- ${c.name}${c.scope ? ` (${c.scope})` : ''}: ${c.val} → ${ST[c.st]}`).join('\n') + '\n';
@@ -699,7 +886,8 @@ FIELDS.forEach(f => $('#' + f).addEventListener('input', () => {
   if (f === 'lyrics') autoVersion(s, s.lyrics);
   s[f] = v; touch();
   if (f === 'lyrics') { runAnalysis(false); if (caretLine() !== caretLi) onCaret(); else renderRadar(); return; }
-  if (['lang', 'bpm', 'meter', 'bars', 'title'].includes(f)) { runAnalysis(f === 'title' ? false : true); if (f !== 'lang' && f !== 'title') renderAudio(); }
+  if (f === 'bpm' && s.audio && +v >= 40 && +v <= 260) { s.audio.bpm = +v; s.audio.feeling = feelingOf(+v, s.audio.mode, s.audio.range); }
+  if (['lang', 'bpm', 'meter', 'bars', 'title'].includes(f)) { runAnalysis(f === 'title' ? false : true); if (tab === 'demo') renderDemo(); }
   if (f !== 'ideas') renderHead();
 }));
 let taps = [];
@@ -716,11 +904,11 @@ function setTab(t) {
   if (mq.matches && t === 'write') t = tab === 'write' ? 'flow' : tab;
   tab = t;
   $$('.dock button').forEach(b => b.setAttribute('aria-current', b.dataset.t === t ? 'page' : 'false')); $$('.panel').forEach(p => { p.hidden = p.dataset.p !== t; });
-  if (t === 'write') renderEditor();
+  if (t === 'write') renderEditor(); if (t === 'demo') renderDemo(); mountDeck();
   try { localStorage.setItem('textwerk.tab', t); } catch (e) { /* egal */ }
 }
 $('#dock').addEventListener('click', e => { const b = e.target.closest('[data-t]'); if (!b) return; const same = b.dataset.t === tab; setTab(b.dataset.t); if (!mq.matches && !same) window.scrollTo({ top: 0 }); });
-mq.addEventListener?.('change', () => { setTab(tab); renderEditor(); });
+mq.addEventListener?.('change', () => { setTab(tab); renderEditor(); mountDeck(); });
 
 /* ---------- Start ---------- */
 const saved = lsLoad(); songs = saved.songs || {}; for (const [k, v] of Object.entries(songs)) v.id = k;
@@ -728,7 +916,7 @@ if (!Object.keys(songs).length) { const s = { ...blank(), ...SAMPLE, sample: tru
 curId = songs[saved.cur] ? saved.cur : Object.values(songs).sort((a, b) => (b.updated || 0) - (a.updated || 0))[0].id;
 $('#play').innerHTML = PLAY;
 try { const m = localStorage.getItem('textwerk.mode'); mode = ['klang', 'sinn'].includes(m) ? m : 'rhythm'; $$('#fmode button').forEach(x => x.setAttribute('aria-pressed', String(x.dataset.m === mode))); tab = localStorage.getItem('textwerk.tab') || 'write'; } catch (e) { tab = 'write'; }
-loadSong(curId); setTab(tab); status('Auf diesem Gerät gespeichert');
+loadSong(curId); setTab(homeTab(cur()) === 'demo' ? 'demo' : tab); status('Auf diesem Gerät gespeichert');
 
 (async () => {
   if (!window.claude || !window.claude.use) { $('#coachOff').hidden = false; return; }
@@ -750,7 +938,7 @@ loadSong(curId); setTab(tab); status('Auf diesem Gerät gespeichert');
       if (!loc || (v.updated || 0) > (loc.updated || 0)) { songs[id] = { ...v, id }; changed = true; if (id === curId) curChanged = true; }
     });
     if (!songs[curId]) { curChanged = true; curId = Object.values(songs).sort((a, b) => (b.updated || 0) - (a.updated || 0))[0]?.id; if (!curId) { const s = blank(); songs[s.id] = s; curId = s.id; } }
-    if (curChanged && !busy) loadSong(curId); else if (changed) renderLib();
+    if (curChanged && !busy) { loadSong(curId); if (tab === 'demo') renderDemo(); } else if (changed) renderLib();
     if (changed) { corpus = null; lsSave(); } status('Im Claude-Konto gespeichert');
   }, () => { clearTimeout(to); status('Nur auf diesem Gerät gespeichert', 'err'); });
 })();

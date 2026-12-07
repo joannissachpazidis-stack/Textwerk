@@ -17,15 +17,21 @@ export function fft(re, im) {
   }
 }
 
-/** Tempo in BPM: Onset-Hüllkurve (zwei Bänder) → Autokorrelation mit Prior um 120 BPM. */
-export function tempoOf(x, sr) {
-  const hop = Math.round(sr / 200), fps = sr / hop, N = Math.floor((x.length - 1) / hop); if (N < fps * 4) return 0;
+/** Onset-Hüllkurve mit 200 Bildern pro Sekunde: Anstiege in zwei Bändern, gegen den gleitenden Mittelwert, geglättet. */
+function onsets(x, sr) {
+  const hop = Math.round(sr / 200), fps = sr / hop, N = Math.floor((x.length - 1) / hop); if (N < 8) return { o3: new Float32Array(0), fps, N: 0 };
   const eh = new Float32Array(N), el = new Float32Array(N);
   for (let i = 0; i < N; i++) { let s = 0, l = 0; const o = i * hop; for (let j = 1; j <= hop; j++) { const a = x[o + j], v = a - 0.97 * x[o + j - 1]; s += v * v; l += a * a; } eh[i] = Math.log(1 + (1e3 * s) / hop); el[i] = Math.log(1 + (1e3 * l) / hop); }
   const on = new Float32Array(N); for (let i = 1; i < N; i++) { const d = eh[i] - eh[i - 1], e = el[i] - el[i - 1]; on[i] = (d > 0 ? d : 0) + (e > 0 ? e : 0); }
   const W = Math.round(fps * 0.5); let acc = 0; const o2 = new Float32Array(N);
   for (let i = 0; i < N; i++) { acc += on[i]; if (i >= W) acc -= on[i - W]; o2[i] = Math.max(0, on[i] - acc / Math.min(i + 1, W)); }
   const o3 = new Float32Array(N); for (let i = 2; i < N - 2; i++) o3[i] = (o2[i - 2] + 2 * o2[i - 1] + 3 * o2[i] + 2 * o2[i + 1] + o2[i + 2]) / 9;
+  return { o3, fps, N };
+}
+
+/** Tempo in BPM: Onset-Hüllkurve (zwei Bänder) → Autokorrelation mit Prior um 120 BPM. */
+export function tempoOf(x, sr) {
+  const { o3, fps, N } = onsets(x, sr); if (N < fps * 4) return 0;
   const lo = Math.floor((fps * 60) / 220), hi = Math.ceil((fps * 60) / 55), ac = new Float64Array(2 * hi + 2);
   for (let L = lo; L <= 2 * hi + 1 && L < N; L++) { let s = 0; for (let i = L; i < N; i++) s += o3[i] * o3[i - L]; ac[L] = s / (N - L); }
   const sc = new Float64Array(hi + 2); let best = -1, bl = lo;
@@ -85,12 +91,12 @@ const mean = a => a.reduce((s, v) => s + v, 0) / (a.length || 1);
  * Neuheitskurve (Schachbrett-Kern) → Grenzen → Gruppen gleicher Abschnitte → Namen.
  * Rückgabe: [{a, b, cl, label}] mit Zeiten in Sekunden, oder null bei zu kurzer Aufnahme.
  */
-export function structureOf(x, sr, bpm, bpb) {
+export function structureOf(x, sr, bpm, bpb, start) {
   const bar = (60 / bpm) * bpb; if (!(bar > 0)) return null;
   const w = Math.round(sr * 0.05), nw = Math.floor(x.length / w), db = new Float32Array(nw); let mx = -200;
   for (let i = 0; i < nw; i++) { let s = 0; for (let j = 0; j < w; j += 4) { const v = x[i * w + j]; s += v * v; } db[i] = 10 * Math.log10(s / (w / 4) + 1e-10); if (db[i] > mx) mx = db[i]; }
   let st = 0; while (st < nw && db[st] < mx - 35) st++;
-  const t0 = (st * w) / sr, nb = Math.floor((x.length / sr - t0) / bar); if (nb < 8) return null;
+  const t0 = start != null && start >= 0 ? start : (st * w) / sr, nb = Math.floor((x.length / sr - t0) / bar); if (nb < 8) return null;
   const add = chromaKit(sr), C = [], E = [];
   for (let b = 0; b < nb; b++) {
     const ch = new Float64Array(12);
@@ -184,4 +190,55 @@ export function alignSections(text, segs) {
   const map = Array(m).fill(-1); let i = n, j = m;
   while (i > 0 || j > 0) { const t = T[i][j]; if (i > 0 && j > 0 && t === 0) { map[j - 1] = i - 1; i--; j--; } else if (i > 0 && (j === 0 || t === 1)) i--; else j--; }
   return map;
+}
+
+/* ---------- Takt-Raster und Wellenform ---------- */
+/** Erster Klang: Sekunde, ab der die Aufnahme nicht mehr still ist (35 dB unter dem Maximum). */
+function firstSound(x, sr) {
+  const w = Math.round(sr * 0.01), n = Math.floor(x.length / w), db = new Float32Array(n); let mx = -200;
+  for (let i = 0; i < n; i++) { let s = 0; for (let j = 0; j < w; j += 2) { const v = x[i * w + j]; s += v * v; } db[i] = 10 * Math.log10(s / (w / 2) + 1e-10); if (db[i] > mx) mx = db[i]; }
+  let i = 0; while (i < n && db[i] < mx - 35) i++; return (i * w) / sr;
+}
+/**
+ * Takt 1: Sekunde des ersten Taktanfangs. Die Phase der Schläge kommt aus der Onset-Hüllkurve (wo die Schläge am stärksten zusammenfallen),
+ * Takt 1 ist der erste Schlag ab dem ersten Klang. Ein Auftakt wird so nicht erkannt; in der App lässt sich Takt 1 von Hand setzen.
+ */
+export function downbeatOf(x, sr, bpm) {
+  const P = 60 / bpm; if (!(P > 0)) return 0;
+  const { o3, fps, N } = onsets(x, sr), first = firstSound(x, sr); if (!N) return first;
+  const steps = Math.max(1, Math.round(P * fps)); let best = 0, bs = -1;
+  for (let k = 0; k < steps; k++) {
+    let s = 0; for (let t = k; t < N; t += P * fps) { const i = Math.round(t); s += Math.max(o3[i] || 0, o3[i - 1] || 0, o3[i + 1] || 0); }
+    if (s > bs) { bs = s; best = k / fps; }
+  }
+  // erster Schlag ab dem ersten Klang (die Phase kann knapp unter einem Schlag liegen, dann zählt auch der Schlag davor)
+  const n = Math.ceil((first - best - 0.06) / P);
+  return +Math.max(0, best + n * P).toFixed(3);
+}
+/** Wellenform: n Spitzenwerte zwischen 0 und 1 (je Abschnitt höchstens 256 Stichproben, damit es auch bei langen Dateien schnell bleibt). */
+export function peaksOf(x, n) {
+  const out = new Float32Array(n), step = x.length / n; let mx = 0;
+  for (let b = 0; b < n; b++) {
+    const a = Math.floor(b * step), e = Math.min(x.length, Math.floor((b + 1) * step)), st = Math.max(1, Math.floor((e - a) / 256)); let m = 0;
+    for (let i = a; i < e; i += st) { const v = x[i] < 0 ? -x[i] : x[i]; if (v > m) m = v; }
+    out[b] = m; if (m > mx) mx = m;
+  }
+  if (mx > 0) for (let b = 0; b < n; b++) out[b] /= mx;
+  return out;
+}
+/**
+ * Alles auf einmal, für den Worker: Tempo, Takt 1, Tonart, Energie, Form, Wellenform.
+ * step(name) meldet den Fortschritt: tempo, grid, key, energy, form, wave.
+ */
+export function analyzeAll(x, sr, bpb = 4, step = () => {}) {
+  step('tempo'); const bpm = Math.round(tempoOf(x, sr));
+  step('grid'); const t0 = bpm ? downbeatOf(x, sr, bpm) : 0;
+  step('key'); const k = keyOf(x, sr);
+  step('energy'); const en = energyOf(x, sr, 96);
+  step('form'); let struct = null; try { struct = bpm ? structureOf(x, sr, bpm, bpb, t0) : null; } catch (err) { struct = null; }
+  step('wave'); const dur = x.length / sr;
+  return {
+    dur, bpm, t0, keyName: k.name, mode: k.mode, alt: k.alt, conf: k.conf, energy: en.v, loud: en.loud, range: en.range, segs: en.segs,
+    feeling: feelingOf(bpm, k.mode, en.range), struct, peaks: Array.from(peaksOf(x, 600), v => Math.round(v * 100)), detail: peaksOf(x, Math.min(48000, Math.ceil(dur * 60))),
+  };
 }
