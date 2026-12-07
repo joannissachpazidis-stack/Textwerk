@@ -1,0 +1,79 @@
+# Textwerk – Leitfaden für Claude Code
+
+Textwerk ist eine Songwriting-Werkstatt als Web-App. Sie analysiert Songtexte (Silben, Betonung, Reime, Klang) und Demo-Aufnahmen (Tempo, Tonart, Energie, Struktur). Ein KI-Coach schlägt Zeilen, Reime und Hooks vor. Die Oberfläche ist komplett auf Deutsch und wird vor allem auf dem iPhone genutzt.
+
+Die Live-App läuft als **claude.ai-Artifact** („Textwerk Songwriting“). Dieses Repo ist die Quelle dafür.
+
+## Aufbau
+
+```
+index.html        Markup aller Bereiche (Text, Flow, Audio, Coach, Ideen)
+styles.css        Gestaltung, Hell/Dunkel über light-dark()
+src/app.js        Oberfläche, Speicher, Coach, Mitlesen mit Klick (DOM)
+src/text.js       Textanalyse – reine Funktionen, kein DOM
+src/audio.js      Audioanalyse – reine Funktionen auf Float32Array, kein DOM
+tests/            node:test-Tests, synthetisches Audio in tests/synth.mjs
+```
+
+Keine Abhängigkeiten, kein Build-Schritt. ES-Module direkt im Browser.
+
+## Befehle
+
+- `npm test`: alle Tests (Node 20+)
+- `npm run serve`: lokaler Server auf http://localhost:8080. ES-Module laden nicht über `file://`.
+
+Lokal gibt es kein `window.claude`. Die App speichert dann nur in localStorage, und der Coach ist ausgeschaltet. Das ist gewollt und muss so funktionieren.
+
+## Artifact-Laufzeit (window.claude.use)
+
+Die App nutzt drei deklarierte Fähigkeiten. Jede kann `null` liefern, also immer einen Fallback vorsehen:
+
+- `db`: Songs liegen privat pro Person unter `data/users/<uid>/<songId>`. Pro Dokument gelten höchstens 256 KiB, deshalb die Grenzen `MAX_VERSIONS = 12`, `MAX_ALTS = 12` und `MAX_COACH = 6` in app.js. Pro Dokument immer nur ein Schreibvorgang auf einmal (`dbWrite` reiht sie ein).
+- `user`: liefert `id()` für den Pfad.
+- `sample`: der KI-Coach. Der Prompt muss alles enthalten (er hat kein Gedächtnis), Antworten werden gestreamt. Den Fehlercode `not_granted` (keine Freigabe) und den Fall `rate_limited` behandeln.
+
+Regeln der Artifact-Seite: keine Netzwerkanfragen außer Google Fonts und den CDNs cdnjs, jsdelivr und unpkg. Kein `alert`, `confirm` oder `prompt`, stattdessen eigene Dialoge im Seitenlayout. Kein `<a download>`. Mikrofon und Kamera sind gesperrt, Datei-Eingaben gehen. Werte aus Speicher oder KI **nie** ungeprüft als HTML einsetzen, immer über `esc()` bzw. `textContent`.
+
+## Datenmodell (ein Song)
+
+```
+{ title, lang: 'de'|'en', bpm, meter: '4/4'|'3/4'|'6/8', bars, key, mood,
+  lyrics, ideas, updated,
+  coach:    [{ t, a, at, k, slot }],               // letzte Coach-Antworten
+  vars:     { '<Abschnitt>#<Zeile>': { alts: [{ t, at, src }] } },   // Zeilen-Varianten
+  versions: [{ at, label, lyrics }],               // Textstände, neueste zuerst
+  audio:    { file, dur, bpm, keyName, mode, alt, conf, energy[], loud[], range, segs[], feeling,
+              struct: [{ a, b, cl, label }] } }    // erkannte Abschnitte in Sekunden
+```
+
+Varianten hängen an der **Position** (Abschnittsname + Zeilennummer, siehe `analyze()` in text.js), nicht am Wortlaut. Kleine Änderungen an der Zeile behalten so ihre Varianten. Identische Wiederholungen (zweiter Refrain) teilen sich den Slot, und „Einsetzen“ ersetzt die Zeile in allen Wiederholungen.
+
+## Heuristiken und bekannte Schwächen
+
+- Betonung: erste Silbe, außer bei Präfixen (be-, ge-, ver- …) und Endungen (-ieren, -tät, -ion …). „Erinnerung“ wird falsch betont, weil „er“ vor einem Vokal nicht als Präfix erkannt wird.
+- Englische Vokalklassen sind grob, weil die Schreibung die Aussprache schlecht wiedergibt.
+- Das Tempo landet manchmal beim halben oder doppelten Wert. Dafür gibt es die Knöpfe ½ und ×2.
+- Strukturerkennung (`structureOf`): Akkordmerkmale pro Takt, Neuheitskurve, Prominenz-Spitzen, Einrasten auf 2er- und 4er-Takte, Gruppieren nach Ähnlichkeit, Benennen. Auf den synthetischen Testsongs ist sie zuverlässig, auf echten Aufnahmen weniger. Die Namen lassen sich in der App von Hand korrigieren.
+- Neue Heuristiken immer mit einem Test in `tests/` absichern. Für Audio synthetische Songs aus `tests/synth.mjs` verwenden.
+
+## Konventionen
+
+- Texte in der Oberfläche und Code-Kommentare auf Deutsch.
+- Mobile first: ab 360 px Breite nichts breiter als der Bildschirm, Touch-Ziele 44 px, Eingaben 16 px (sonst zoomt iOS).
+- Reine Logik gehört in text.js bzw. audio.js, damit sie testbar bleibt. app.js bleibt die dünne Schicht für DOM und Speicher.
+
+## Veröffentlichen
+
+Claude Code kann das Artifact nicht selbst veröffentlichen. Nach Änderungen geht man so vor:
+
+1. `npm test` muss grün sein.
+2. Lokal mit `npm run serve` prüfen, schmal (390 px) und breit.
+3. In einem Claude-Chat mit Artifact-Werkzeugen die Dateien `index.html`, `styles.css`, `src/app.js`, `src/text.js` und `src/audio.js` erneut veröffentlichen. Das geht mit `publish_files` im Modus `patch` auf das Artifact „Textwerk Songwriting“ (slug `58181ed8-3695-4427-9cfc-2a70bb5fb78f`). Die Fähigkeiten `db`, `user` und `sample` sind dort schon deklariert.
+
+## Ideen für später
+
+- Mitlesen synchron zur Demo statt zum Klick, mit Versatz pro Abschnitt aus der Struktur
+- Gesangsspur analysieren: Silben-Einsätze erkennen und mit dem Text abgleichen
+- Akkorde über den Zeilen, als Lead Sheet für die Probe exportieren
+- Band-Modus: Songs teilen, einzelne Zeilen kommentieren
+- Stil-Profil über alle Songs (wiederkehrende Bilder und Wörter)

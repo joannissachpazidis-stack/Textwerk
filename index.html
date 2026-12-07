@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Textwerk Songwriting</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Serif&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<header class="con">
+<div class="in">
+ <div class="top">
+  <div class="brand"><span class="dot"></span>Textwerk</div>
+  <label class="sr" for="songSel">Song wählen</label><select id="songSel"></select>
+  <button class="cb rec" id="newBtn" type="button">+ Neu<span class="hs">er Song</span></button>
+ </div>
+ <input id="title" aria-label="Songtitel" placeholder="Songtitel" autocomplete="off">
+ <div class="meta">
+  <label>Sprache<select id="lang"><option value="de">Deutsch</option><option value="en">Englisch</option></select></label>
+  <label>Tempo (BPM)<span class="bpm"><input id="bpm" type="number" inputmode="numeric" min="40" max="240" placeholder="z. B. 92"><button class="cb" id="tap" type="button">Tap</button></span></label>
+  <label>Takt<select id="meter"><option>4/4</option><option>3/4</option><option>6/8</option></select></label>
+  <label>Takte pro Zeile<select id="bars"><option value="1">1</option><option value="2">2</option><option value="4">4</option></select></label>
+  <label>Tonart<input id="key" placeholder="z. B. a-Moll" autocomplete="off"></label>
+  <label>Thema / Stimmung<input id="mood" placeholder="z. B. Sehnsucht, Aufbruch" autocomplete="off"></label>
+ </div>
+ <div class="foot"><span id="status">Lädt …</span><button class="cb" id="delBtn" type="button">Song löschen</button></div>
+ <div class="ask" id="delAsk" hidden><span id="delTxt"></span><button class="cb rec" id="delYes" type="button">Löschen</button><button class="cb" id="delNo" type="button">Abbrechen</button></div>
+</div>
+</header>
+
+<nav class="tabs" aria-label="Bereiche">
+<div class="in">
+ <button data-t="text" type="button">Text</button><button data-t="flow" type="button">Flow</button><button data-t="audio" type="button">Audio</button><button data-t="coach" type="button">Coach</button><button data-t="ideas" type="button">Ideen</button>
+</div>
+</nav>
+
+<main class="wrap">
+
+<section class="panel" id="p-text" data-p="text">
+ <div class="ph"><h2>Text</h2><button class="btn sm" id="verBtn" type="button">Versionen</button></div>
+ <div id="editView">
+  <p class="small" style="margin:-6px 0 10px">Abschnitte mit [Strophe], [Refrain], [Bridge] markieren</p>
+  <div class="ins" aria-label="Abschnitt einfügen"><button type="button" data-ins="Strophe">+ Strophe</button><button type="button" data-ins="Pre-Chorus">+ Pre</button><button type="button" data-ins="Refrain">+ Refrain</button><button type="button" data-ins="Bridge">+ Bridge</button></div>
+  <label class="sr" for="lyrics">Songtext</label>
+  <textarea id="lyrics" spellcheck="true" placeholder="[Strophe 1]&#10;Deine erste Zeile …"></textarea>
+  <p class="small" id="sampleNote" hidden>Beispiel-Song zum Ausprobieren – überschreib ihn einfach oder leg mit „+ Neu“ los.</p>
+  <div class="mini" id="mini"></div>
+ </div>
+ <div id="verView" hidden>
+  <p class="small" style="margin:-6px 0 10px">Ganze Textstände sichern, vergleichen und zurückholen. Beim Schreiben sichert Textwerk alle paar Stunden automatisch.</p>
+  <form class="vform" id="verForm"><label class="sr" for="verName">Name der Version</label><input class="f" id="verName" placeholder="Name, z. B. „vor der Probe“" autocomplete="off"><button class="btn pri" type="submit">Sichern</button></form>
+  <div id="verList"></div>
+  <button class="btn" id="verBack" type="button" style="margin-top:14px">← Zurück zum Text</button>
+ </div>
+</section>
+
+<section class="panel" id="p-flow" data-p="flow" hidden>
+ <div class="ph"><h2>Flow</h2><div class="seg" role="group" aria-label="Ansicht"><button type="button" data-m="rhythm" aria-pressed="true">Rhythmus</button><button type="button" data-m="klang" aria-pressed="false">Klang</button></div></div>
+ <div class="pr"><button class="btn pri" id="play" type="button">▶ Mitlesen mit Klick</button><label><input type="checkbox" id="clickOn" checked> Klick hörbar</label><p id="prMsg">Sprich oder sing zum Klick – die aktuelle Zeile läuft im Takt mit. Ein Takt wird eingezählt.</p></div>
+ <div class="stats" id="stats"></div>
+ <div id="warn"></div>
+ <div id="flow"></div>
+ <div class="key" id="legend"></div>
+</section>
+
+<section class="panel" id="p-audio" data-p="audio" hidden>
+ <div class="ph"><h2>Audio</h2><span class="small">Demo, Probenmitschnitt oder Instrumental</span></div>
+ <label class="drop"><b>Audiodatei wählen</b><span class="small">MP3, WAV oder M4A – die Analyse läuft nur auf deinem Gerät, die Datei wird nicht hochgeladen</span><input type="file" id="file" accept="audio/*"></label>
+ <div id="aMsg" class="small"></div>
+ <audio id="player" controls hidden></audio>
+ <div id="aRes"></div>
+</section>
+
+<section class="panel" id="p-coach" data-p="coach" hidden>
+ <div class="ph"><h2>Coach</h2><span class="small">kennt Text, Silben, Reime, Klang, Tempo und die Audio-Analyse</span></div>
+ <p id="coachOff" hidden>Der KI-Coach ist in dieser Ansicht gerade nicht verfügbar. Text, Flow, Audio und Ideen funktionieren trotzdem.</p>
+ <div class="acts" id="acts">
+  <button class="chip" data-k="flow" type="button">Flow &amp; Rhythmus prüfen</button>
+  <button class="chip" data-k="klang" type="button">Klang verbessern</button>
+  <button class="chip" data-k="feeling" type="button">Feeling-Check: Text vs. Musik</button>
+  <button class="chip" data-k="hook" type="button">Hook-Ideen</button>
+  <button class="chip" data-k="images" type="button">Bilder &amp; Metaphern</button>
+  <button class="chip" data-k="next" type="button">Ich hänge fest</button>
+  <button class="chip" data-k="title" type="button">Titel-Ideen</button>
+ </div>
+ <div class="lt">
+  <div class="r"><label>Zeile<select class="f" id="lineSel"></select></label><button class="btn" data-k="rewrite" type="button">Varianten vorschlagen</button></div>
+  <div class="r"><label>Reime auf<input class="f" id="rhymeWord" autocomplete="off" placeholder="Wort"></label><button class="btn" data-k="rhyme" type="button">Reime finden</button></div>
+ </div>
+ <form id="askForm"><label class="sr" for="askQ">Eigene Frage</label><input class="f" id="askQ" placeholder="Eigene Frage an den Coach …" autocomplete="off"><button class="btn pri" type="submit">Fragen</button></form>
+ <div id="answers"></div>
+</section>
+
+<section class="panel" id="p-ideas" data-p="ideas" hidden>
+ <div class="ph"><h2>Ideen</h2><span class="small">Zeilenfetzen, Bilder, Titel – alles, was noch keinen Platz hat</span></div>
+ <div class="imp"><span class="small" style="color:#bab6c4">Schreibimpuls</span><h3 id="impTxt"></h3><button class="cb" id="impNext" type="button">Neuer Impuls</button></div>
+ <label class="sr" for="ideas">Ideen</label>
+ <textarea id="ideas" placeholder="Zeilen, die dir unterwegs einfallen, Bilder, Wortpaare, mögliche Titel …"></textarea>
+</section>
+</main>
+
+<script type="module" src="src/app.js"></script>
+</body>
+</html>
