@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { analyze, songCheck, styleOf, mkLine, parse, secType, vseq, rhymeDensity, punchOf, ownRhymes, nextTarget, LIMITS } from '../src/text.js';
+import { analyze, songCheck, styleOf, voiceOf, holdOf, mkLine, parse, secType, vseq, rhymeDensity, punchOf, ownRhymes, nextTarget, stress, syl, stressedVowel, lexLine, LIMITS } from '../src/text.js';
 
 // Eigene Beispieltexte: einer klingt nach Baukasten, die anderen nach echten Situationen.
 const KI_DE = `[Strophe 1]
@@ -210,4 +210,72 @@ test('Ziel für die nächste Zeile', () => {
   assert.equal(t.from, 'Strophe 1');
   const B = analyze('[Strophe]\nIch zähl die Lichter bis nach Haus\nDie Ampel springt auf Rot', 'de', '', '4/4', 2);
   assert.equal(nextTarget(B, 1).word, 'Haus'); // Kreuzreim: der ältere offene Partner
+});
+
+// Modern Metalcore auf Englisch: Shouts in GROSSBUCHSTABEN, breite Cleans dazwischen
+const MIXED_EN = `[Verse 1]
+Your number's still the third one in my phone
+I never had the guts to scroll that far
+
+[Chorus]
+PICK UP, PICK UP
+I leave the porch light on all night
+PICK UP, PICK UP
+Like you could find your way back home
+
+[Chorus]
+
+[Breakdown]
+PICK UP THE PHONE
+PICK UP THE PHONE`;
+
+const WEAK_EN = `[Verse 1]
+I kept the keys you left on the kitchen floor
+Counting cars until the morning came
+
+[Chorus]
+I think it is the little things that kill me
+In every single minute I just sit here
+CAN'T YOU SEE IT IN MY EYES THAT I AM STILL HERE WAITING
+I keep it in`;
+
+test('Englisch: Betonung und Vokale für lange Töne', () => {
+  const st = w => stress(w, syl(w, 'en'), 'en').join('');
+  assert.equal(st('away'), '01'); assert.equal(st('attack'), '01'); assert.equal(st('mistake'), '01');
+  assert.equal(st('anger'), '10'); assert.equal(st('after'), '10'); assert.equal(st('under'), '10');
+  assert.equal(syl('smile', 'en'), 1); assert.equal(syl('whole', 'en'), 1); assert.equal(syl('table', 'en'), 2);
+  const cls = w => stressedVowel(w, stress(w, syl(w, 'en'), 'en'), 'en').cls;
+  for (const w of ['sky', 'cry', 'die', 'night', 'home', 'stay', 'heart', 'far', 'alone']) assert.equal(cls(w), 'o', w);
+  // Endvokal trägt das Wort, damit die Anzeige „night“ statt „i“ zeigen kann
+  const e = analyze('[Chorus]\nI leave the porch light on all night', 'en', '', '4/4', 2).flat[0].kl.end;
+  assert.equal(e.w, 'night'); assert.equal(e.cls, 'o');
+  for (const w of ['love', 'blood', 'come', 'under', 'learn']) assert.equal(cls(w), 'm', w);
+  for (const w of ['free', 'new', 'move', 'field']) assert.equal(cls(w), 'c', w);
+});
+
+test('GROSSBUCHSTABEN sind Shouts, gemischte Refrains erkannt', () => {
+  assert.equal(mkLine('PICK UP THE PHONE (yeah)', 0, 'en').caps, true);
+  assert.equal(mkLine('I know', 0, 'en').caps, false);
+  const A = analyze(MIXED_EN, 'en', '146', '4/4', 2), R = songCheck(A, { lang: 'en', bpm: 146, title: 'Pick Up' });
+  const by = Object.fromEntries(R.secs.map(x => [x.sec.name, x]));
+  assert.equal(by.Chorus.id, 'mix'); assert.equal(by.Chorus.how, 'caps'); assert.equal(by.Breakdown.id, 'shout'); assert.equal(by['Verse 1'].id, 'sung');
+  assert.deepEqual(by.Chorus.sec.lines.map(l => voiceOf(l, 'mix')), ['shout', 'clean', 'shout', 'clean']);
+  // Großschreibung macht nicht jedes Wort zu einem Namen
+  assert.equal(lexLine(mkLine('PICK UP THE PHONE', 0, 'en'), 'en').f.con, 1);
+  // Überschrift schlägt Großbuchstaben, „mix“ im Namen auch ohne
+  assert.equal(styleOf(parse('[Chorus clean]\nSTAY\nStay a while', 'en')[0], { lang: 'en' }).id, 'sung');
+  assert.equal(styleOf(parse('[Chorus clean/scream]\nStay a while', 'en')[0], { lang: 'en' }).id, 'mix');
+});
+
+test('Breite Refrains: wenige Silben, haltbare Vokale, Shouts kurz und hart', () => {
+  const st = R => Object.fromEntries(R.crit.map(c => [c.id, c.st]));
+  const good = songCheck(analyze(MIXED_EN, 'en', '146', '4/4', 2), { lang: 'en', bpm: 146, title: 'Pick Up' });
+  for (const id of ['wide', 'sing', 'swap', 'punch', 'callout']) assert.equal(st(good)[id], 'ok', id);
+  const weak = songCheck(analyze(WEAK_EN, 'en', '146', '4/4', 2), { lang: 'en', bpm: 146 });
+  assert.notEqual(st(weak).wide, 'ok'); assert.equal(st(weak).sing, 'bad'); assert.equal(st(weak).callout, 'bad'); assert.notEqual(st(weak).swap, 'ok');
+  const A = analyze(MIXED_EN, 'en', '146', '4/4', 2);
+  assert.ok(holdOf(A.secs[1].lines.filter(l => !l.caps)) > holdOf(analyze(WEAK_EN, 'en', '', '4/4', 2).secs[1].lines), 'Haltevokale');
+  // Gemischt, aber Shouts nicht markiert: nicht messbar statt falsch
+  const man = songCheck(analyze('[Chorus]\nStay a while\nDon\'t go', 'en', '', '4/4', 2), { lang: 'en', styles: { Chorus: 'mix' } });
+  assert.equal(st(man).swap, 'na');
 });

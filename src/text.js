@@ -8,7 +8,9 @@ export const FUNC = {
 export const BPB = { '4/4': 4, '3/4': 3, '6/8': 2 }; // gefühlte Schläge pro Takt
 export const CL = { o: 'offen', m: 'mittel', c: 'geschlossen' };
 
-const PRE = { de: /^(be|ge|er|ver|zer|ent|emp|miss)(?=[^aeiouäöü])/, en: /^(a|be|de|re|un|dis|ex|en|em|pre|com|con)(?=[^aeiouy])/ };
+const PRE = { de: /^(be|ge|er|ver|zer|ent|emp|miss)(?=[^aeiouäöü])/, en: /^(a|be|de|re|un|dis|ex|en|em|pre|com|con|mis)(?=[^aeiouy])/ };
+// Englisch „a-“ ist nur dann unbetonte Vorsilbe, wenn danach ein echter Silbenanfang kommt: a-way, a-cross, at-tack, aber an-ger, af-ter, an-them
+const EN_ONSET = /^(?:([bcdfghjklmnpqrstvwxz])\1?|[bcdfgkpt][rl]|s[cklmnptw]|sh|th|wh|qu)[aeiouy]/;
 const VOW = { de: 'aeiouäöüy', en: 'aeiouy' };
 const GROUP = { de: /äu|eu|ei|ai|au|ie|ey|ay|aa|ee|oo|[aeiouäöüy]/g, en: /[aeiouy]+/g };
 const norm = w => w.toLowerCase().replace(/[’']/g, '');
@@ -17,7 +19,7 @@ const norm = w => w.toLowerCase().replace(/[’']/g, '');
 export function sylDe(w) { const m = w.toLowerCase().match(GROUP.de); return m ? m.length : 1; }
 export function sylEn(w) {
   w = w.toLowerCase().replace(/[^a-z]/g, ''); if (!w) return 1; if (w.length <= 3) return 1;
-  w = w.replace(/(?:[^laeiouy]es|[^laeiouy]ed|[^laeiouy]e)$/, '').replace(/^y/, '');
+  w = w.replace(/([aeiouy])les?$/, '$1l').replace(/(?:[^laeiouy]es|[^laeiouy]ed|[^laeiouy]e)$/, '').replace(/^y/, ''); // smile, whole: stummes e
   const m = w.match(/[aeiouy]{1,2}/g); return Math.max(1, m ? m.length : 1);
 }
 export const syl = (w, lang) => (lang === 'en' ? sylEn(w) : sylDe(w));
@@ -25,7 +27,7 @@ export const syl = (w, lang) => (lang === 'en' ? sylEn(w) : sylDe(w));
 export function stress(w, n, lang) {
   const a = Array(n).fill(0); const lw = norm(w); if (FUNC[lang].has(lw)) return a;
   let i = 0;
-  if (n > 1 && PRE[lang].test(lw)) i = 1;
+  if (n > 1 && PRE[lang].test(lw) && !(lang === 'en' && (/^under/.test(lw) || (lw[0] === 'a' && !EN_ONSET.test(lw.slice(1)))))) i = 1;
   if (lang === 'de' && n > 2 && /ieren$/.test(lw)) i = n - 2;
   else if (lang === 'de' && n > 1 && /(tät|ion|ie|ur|ei)$/.test(lw)) i = n - 1;
   a[Math.min(i, n - 1)] = 1; return a;
@@ -57,7 +59,7 @@ export function secType(n) {
 }
 export const INSTR = new Set(['Intro', 'Outro', 'Solo']);
 
-/** Eine Zeile zerlegen. Text in (Klammern) gilt als Ad-lib/Backing und zählt nicht zu Silben, Betonung und Reim. */
+/** Eine Zeile zerlegen. Text in (Klammern) gilt als Ad-lib/Backing und zählt nicht zu Silben, Betonung und Reim. Eine Zeile in GROSSBUCHSTABEN gilt als Shout (caps). */
 export function mkLine(text, li, lang) {
   const toks = [], ad = []; let depth = 0;
   for (const m of text.matchAll(/[\p{L}\p{N}'’-]+|[()]/gu)) {
@@ -67,7 +69,8 @@ export function mkLine(text, li, lang) {
   }
   const words = toks.map(({ w, at }) => { const n = syl(w, lang); return { w, at, n, st: stress(w, n, lang) }; });
   const end = toks.length ? toks[toks.length - 1].w : ''; const key = end ? rhymeKey(end, lang) : null;
-  return { text, li, words, ad, syl: words.reduce((s, x) => s + x.n, 0), end, key, vk: vowels(key, lang), pat: words.flatMap(x => x.st).map(v => (v ? 'X' : 'x')).join(''), letter: 'x', kind: 'n', g: 0 };
+  const plain = text.replace(/\([^)]*\)/g, ''), caps = /\p{Lu}[^]*\p{Lu}/u.test(plain) && !/\p{Ll}/u.test(plain); // GROSSBUCHSTABEN = geschrien
+  return { text, li, words, ad, caps, syl: words.reduce((s, x) => s + x.n, 0), end, key, vk: vowels(key, lang), pat: words.flatMap(x => x.st).map(v => (v ? 'X' : 'x')).join(''), letter: 'x', kind: 'n', g: 0 };
 }
 
 export function parse(text, lang) {
@@ -103,10 +106,19 @@ export function scheme(sec) {
 
 /* ---------- Klang ---------- */
 const CLS_DE = { a: 'o', aa: 'o', o: 'o', oo: 'o', au: 'o', ai: 'o', ei: 'o', ey: 'o', ay: 'o', eu: 'o', 'äu': 'o', e: 'm', ee: 'm', 'ä': 'm', 'ö': 'm', i: 'c', ie: 'c', u: 'c', 'ü': 'c', y: 'c' };
+// Wörter, deren Vokal die Schreibung verschleiert: love, blood, come (ʌ, mittel), move, lose (uː, geschlossen), heart (ɑː, offen)
+const EN_CLS = Object.fromEntries([
+  ...'love above glove dove shove blood flood come become some done none one son won front month wonder mother brother other nothing money young touch enough tongue'.split(' ').map(w => [w, 'm']),
+  ...'move prove lose whose do to two who through'.split(' ').map(w => [w, 'c']), ...'heart hearth'.split(' ').map(w => [w, 'o']),
+]);
 function enCls(g, after) {
+  if (g === 'ie' && /^(s|d)?$/.test(after)) return 'o'; // die, lies, cried
+  if (g === 'ea' && /^r[^aeiouy]/.test(after)) return 'm'; // learn, earth, heard
   if (/^(ee|ea|ie|ei)$/.test(g)) return 'c';
-  if (g === 'i' || g === 'y') return /^(gh|nd|ld|[^aeiouy]e$)/.test(after) ? 'o' : 'c';
-  if (/^(oo|ew|ue|u|ui)$/.test(g)) return 'c';
+  if (g === 'e' && after[0] === 'w') return 'c'; // new, few, threw
+  if (g === 'i' || g === 'y') return !after || /^(gh|nd|ld|[^aeiouy]e$|[^aeiouy]es$|[^aeiouy]ed$|s$|d$)/.test(after) ? 'o' : 'c'; // sky, night, find, smile, cries
+  if (g === 'u') return !after || /^[^aeiouy]e$/.test(after) ? 'c' : 'm'; // run, under, burn: mittel; rude, tune: geschlossen
+  if (/^(oo|ew|ue|ui)$/.test(g)) return 'c';
   if (/^(a|ai|ay|au|aw|o|oa|ow|ou|oi|oy)$/.test(g)) return 'o';
   return 'm';
 }
@@ -119,7 +131,8 @@ export function stressedVowel(w, st, lang) {
   if (!gs.length) return null;
   let k = st.indexOf(1); if (k < 0) k = 0; k = Math.min(k, gs.length - 1);
   const g = gs[k], v = g[0];
-  return { v, cls: lang === 'de' ? CLS_DE[v] || 'm' : enCls(v, s.slice(g.index + v.length)), at: g.index, len: v.length };
+  const ex = lang === 'en' ? EN_CLS[s] || EN_CLS[s.replace(/(e?s|'s|ed)$/, '')] : null;
+  return { v, cls: ex || (lang === 'de' ? CLS_DE[v] || 'm' : enCls(v, s.slice(g.index + v.length))), at: g.index, len: v.length };
 }
 
 function cons(w, lang) {
@@ -146,7 +159,8 @@ export function klangLine(l, lang, prevKey, dense) {
   const W = l.words, last = W.length - 1, F = FUNC[lang];
   const k = { words: W.map(() => ({})), clus: [], allit: [], inrh: [], chain: null, end: null };
   W.forEach((x, i) => { k.words[i].sv = stressedVowel(x.w, x.st, lang); k.words[i].show = x.st.includes(1) || i === last; });
-  if (last >= 0) k.end = k.words[last].sv;
+  // Endvokal mit Wort: Im Englischen sagt die Schreibung wenig über den Klang (night ist offen, obwohl dort ein i steht)
+  if (last >= 0 && k.words[last].sv) k.end = { ...k.words[last].sv, w: W[last].w };
   const R = W.map(x => cruns(x.w, lang));
   for (let i = 0; i <= last; i++) {
     if (R[i].inner >= 5 && !R[i].none) { k.words[i].clus = true; k.clus.push(W[i].w); }
@@ -311,7 +325,7 @@ export const LEX = {
       beacon\\w* resilien\\w* journey\\w* realm\\w* testament kaleidoscope\\w* labyrinth\\w* serenade\\w* enigma\\w* celestial luminous radiant unravel\\w* unspoken
       silhouette\\w* starlight moonlight stardust dreamscape\\w* euphori\\w* serenity wildfire\\w* phoenix eternity infinite everlasting`),
     mild: RX(`horizon\\w* endless eternal fleeting fragile heartbeat\\w* destiny fate shadow\\w* darkness ashes flame\\w* scars soul souls melody chains demons storm\\w* wings
-      dreams tears abyss void stars`),
+      dreams tears abyss void stars hollow bleed bleeding drown drowning suffocat\\w* venom poison\\w* plague wolves sinners saints throne crown sacrifice inferno oblivion`),
     abs: RX(`love hope freedom truth pain fear sorrow grief joy happiness soul souls dream dreams destiny fate future past life death hate hatred courage strength weakness
       peace chaos emptiness darkness time feelings thoughts memories memory rage despair loneliness trust faith existence reality madness eternity glory power purpose
       meaning misery agony sin salvation redemption silence hell`),
@@ -357,6 +371,10 @@ const PHR = {
     ['we are (one|unstoppable|unbreakable|alive)', 3], ['(the )?voices in my head', 2], ['(lost|alone) in the (dark|darkness|void|abyss)', 3],
     ['drown(ing)? in (my|the|this) (pain|sorrow|tears)', 3], ['tear(s|ing)? (me|us) apart', 1], ['fall(ing)? apart', 1], ['(my|this) (heart|soul) (is|was) (broken|shattered|bleeding)', 2],
     ["i can'?t breathe", 1], ['the end of (the )?(world|time)', 2], ['(time|the clock) (stands|stood) still', 3], ['deep inside', 1],
+    // Modern Metalcore: Floskeln, die in fast jedem zweiten Refrain stehen
+    ['eat(s|ing)? me alive', 2], ['save me from (myself|the dark(ness)?)', 3], ['carry (the|this) weight', 2], ['nothing left (to lose|of me|inside)', 2], ['pieces of me', 2],
+    ["(i )?can(not|'?t) escape", 1], ['inside my head', 1], ['(the )?devil (inside|in me)', 2], ['face (my|the) demons', 3], ['rise above', 2], ['bring me back to life', 3],
+    ['one last breath', 2], ["never let (you|me) go", 2], ['(the )?(hate|storm|beast|darkness) (inside|within|in me)', 3], ['(dead|cold) inside', 2], ['(my|this) (broken|empty|hollow) (heart|soul|shell)', 2],
   ],
 };
 const PHRX = { de: PHR.de.map(([s, w]) => [PRX(s), w]), en: PHR.en.map(([s, w]) => [PRX(s), w]) };
@@ -416,8 +434,8 @@ export function lexLine(l, lang) {
     // konkret: Liste, Zahl, Name; Deutsch zusätzlich großgeschriebene Substantive ohne Abstrakt-Endung, Englisch Besitz („my phone“)
     const mid = i > 0 && !/[.!?:]\s*$/.test(l.text.slice(0, a)), plain = !x.abs && !X.ai.test(w) && !X.mild.test(w) && !FUNC[lang].has(w), pw = i > 0 ? norm(W[i - 1].w) : '';
     x.con = X.con.test(w) || X.num.test(w) || /\d/.test(w)
-      || (lang === 'de' && mid && plain && /^\p{Lu}/u.test(x.w) && !/(heit|keit|ung|ion|tät|nis|schaft|tum|ismus|ie|nz)$/.test(w))
-      || (lang === 'en' && mid && /^\p{Lu}/u.test(x.w) && !/^I($|'|’)/.test(x.w))
+      || (lang === 'de' && mid && plain && !l.caps && /^\p{Lu}/u.test(x.w) && !/(heit|keit|ung|ion|tät|nis|schaft|tum|ismus|ie|nz)$/.test(w))
+      || (lang === 'en' && mid && !l.caps && /^\p{Lu}/u.test(x.w) && !/^I($|'|’)/.test(x.w))
       || (lang === 'en' && plain && /^(my|your|his|her|our|their)$/.test(pw) && !EN_VAGUE.has(w) && !/(ness|ity|tion|ment|ship|dom|ism|ance|ence|ing|ed|ly)$/.test(w));
     if (x.con) { f.con++; if (!cat) cat = 'con'; }
     if (cat) marks.push({ at: a, len: b - a, cat, w: wt, t: x.w });
@@ -460,36 +478,54 @@ export const STYLES = {
     tips: { sparse: 'Für einen Rap-Part luftig. Mehr Silben pro Takt, Binnenreime und Doubletime-Stellen erhöhen den Druck.', dense: 'Extrem dicht. Stark, wenn du es sauber rappen kannst. Trap lebt auch von Pausen und Ad-libs zwischen den Zeilen.' },
   },
   sung: {
-    name: 'Gesang', long: 'gesungen', from: 'Pop und Clean-Refrains', dens: [0.5, 2.2], hookMax: 10, // lange Töne im Refrain
+    name: 'Clean', long: 'clean gesungen', from: 'Pop und Clean-Refrains im Metalcore', dens: [0.5, 2.2], hookMax: 10, // lange Töne im Refrain
     tips: { sparse: 'Sehr luftig. Gut für lange Töne, aber Strophen dürfen mehr erzählen.', dense: 'Zu dicht zum Singen. Zeilen kürzen, Raum für die Melodie lassen.' },
+  },
+  mix: {
+    name: 'Clean + Shout', long: 'Clean und Shout gemischt', from: 'Modern Metalcore', dens: [0.4, 2.2], hookMax: 10,
+    tips: { sparse: 'Sehr luftig, auch für einen breiten Refrain. Eine Shout-Zeile mehr oder längere Clean-Zeilen füllen den Raum.', dense: 'Zu dicht für einen breiten Refrain. Cleans brauchen lange Töne, Shouts kurze Ansagen.' },
   },
   shout: {
     name: 'Shout', long: 'Shout oder Scream', from: 'Metalcore, Hardcore und Deathcore', dens: [0.4, 3], hookMax: 8, // Breakdowns dürfen leer sein
     tips: { sparse: 'Für Screams luftig. Mehr Silben auf die Schläge oder kürzere Zeilen.', dense: 'Sehr dicht für Screams. Atempausen einplanen: Füllwörter streichen, Zeilen teilen.' },
   },
 };
-export const STYLE_IDS = ['rap', 'sung', 'shout'];
-export const REFS = 'Architects, Bad Omens, Spiritbox, Knocked Loose, Turnstile, Lorna Shore, Travis Scott, Ufo361, Kendrick Lamar, Kool Savas, Olivia Rodrigo, Nina Chuba';
-export const SECTIONS = ['Strophe', 'Part', 'Pre-Chorus', 'Refrain', 'Hook', 'Post-Chorus', 'Bridge', 'Breakdown', 'Intro', 'Outro'];
-/** Maßstab für den Coach: alle sechs Genres, nach Stil sortiert. */
-export const SCENE = 'Der Songwriter schreibt zwischen Modern Metalcore, Hardcore, Deathcore, Trap, Rap und Pop und mischt diese Genres bewusst. Miss jeden Abschnitt am Handwerk seines Stils (steht im Kontext bei jedem Abschnitt) und am Niveau veröffentlichter Songs.\n'
-  + '- Rap-Parts (Rap, Trap): hohe Reimdichte mit Mehrsilbern über Wortgrenzen, Binnenreime, Punchlines und Doppeldeutigkeit, Flow-Wechsel (Triolen, Pausen, Doubletime), Szenen mit Details aus dem echten Leben (Orte, Marken, Zahlen, Namen). Keine Meta-Raps über Flow und Beat, keine Lebensweisheiten.\n'
-  + '- Gesungene Teile (Pop, Clean-Refrains im Metalcore): ein Refrain, den man nach einmal Hören mitsingt, kurz, wiederholt, Titel drin, offene Vokale auf langen Tönen, ein konkretes Bild statt eines Gefühlsworts. Ein Pre-Chorus baut Spannung auf. Strophen gesprächig und überraschend im Detail.\n'
-  + '- Shouts und Screams (Metalcore, Hardcore, Deathcore): kurze, perkussive Wörter mit harten Konsonanten auf den Schlägen, Haltung und Ansage statt Poesie, Gang-Shouts mit 2–6 Silben, eine zitierbare Breakdown-Zeile. Im Deathcore drastische, körperliche Bilder statt allgemeiner Finsternis.\n'
-  + '- Die Wechsel zwischen den Stilen sind eine Stärke: Nutz den Kontrast, etwa vom dichten Rap-Part in einen offenen Refrain oder vom Refrain in einen Breakdown.\n'
-  + '- Typische Schwächen in allen Stilen: Dämonen, Asche, Abgrund, Ketten, „never back down“, Herz/Schmerz-Reime, Gefühle benennen statt zeigen.';
+export const STYLE_IDS = ['rap', 'sung', 'mix', 'shout'];
+/** Stimme einer Zeile im Stil ihres Abschnitts: 'rap', 'clean' oder 'shout'. Im gemischten Abschnitt entscheiden die GROSSBUCHSTABEN. */
+export const voiceOf = (l, id) => (id === 'mix' ? (l.caps ? 'shout' : 'clean') : id === 'sung' ? 'clean' : id);
+export const REFS = 'Make Them Suffer, Landmarks, Sleep Token, Bad Omens, Architects, Spiritbox, Polaris, Knocked Loose, Lorna Shore, Travis Scott, Kendrick Lamar, Olivia Rodrigo';
+export const SECTIONS = {
+  en: ['Verse', 'Pre-Chorus', 'Chorus', 'Post-Chorus', 'Bridge', 'Breakdown', 'Part', 'Hook', 'Intro', 'Outro'],
+  de: ['Strophe', 'Pre-Chorus', 'Refrain', 'Post-Chorus', 'Bridge', 'Breakdown', 'Part', 'Hook', 'Intro', 'Outro'],
+};
+/** Maßstab für den Coach: Schwerpunkt Modern Metalcore, dazu alle sechs Genres nach Stil sortiert. */
+export const SCENE = 'SCHWERPUNKT: Der Songwriter schreibt vor allem Modern Metalcore, meist auf Englisch. Orientierung: Make Them Suffer, Landmarks, Sleep Token, Bad Omens. Er mischt Genres bewusst (Hardcore, Deathcore, Trap, Rap, Pop). Miss jeden Abschnitt am Handwerk seines Stils (steht im Kontext bei jedem Abschnitt) und am Niveau veröffentlichter Songs.\n'
+  + '- Refrains: oft Shouts und Cleans gemischt, manchmal ganz clean, immer breit und melodisch. Clean-Zeilen mit wenigen Silben auf langen Tönen, haltbaren offenen Vokalen auf den betonten Silben und am Zeilenende (go, home, alone, night, stay, far), Legato statt Konsonantenstau, Wiederholung mit kleiner Variation. Shouts im Refrain sind kurz, hart und zitierbar und setzen den Akzent vor oder zwischen den Cleans (Call-and-Response).\n'
+  + '- Schreibweise im Lyric-Sheet: geschriene Zeilen in GROSSBUCHSTABEN, Clean-Zeilen normal. Halte dich in jedem Vorschlag daran.\n'
+  + '- Strophen und Shouts (Metalcore, Hardcore, Deathcore): kurze, perkussive Wörter mit harten Konsonanten auf den Schlägen, Haltung und Ansage statt Poesie, eine zitierbare Breakdown-Zeile, Gang-Shouts mit 2–6 Silben. Im Deathcore drastische, körperliche Bilder statt allgemeiner Finsternis. Persönliche, spezifische Themen in direkter Sprache.\n'
+  + '- Rap-Parts (Rap, Trap): hohe Reimdichte mit Mehrsilbern über Wortgrenzen, Binnenreime, Punchlines, Flow-Wechsel, Details aus dem echten Leben. Keine Meta-Raps über Flow und Beat.\n'
+  + '- Pop-Logik: ein Refrain, den man nach einmal Hören mitsingt, Titel drin, ein konkretes Bild statt eines Gefühlsworts; ein Pre-Chorus baut Spannung auf.\n'
+  + '- Die Wechsel zwischen den Stilen sind eine Stärke: vom Shout in den breiten Clean-Refrain, vom Refrain in den Breakdown.\n'
+  + '- Typische Schwächen: demons, ashes, the void, abyss, chains, hollow, „never back down“, „set me free“, „tear me apart“, fire/desire-Reime, Gefühle benennen statt zeigen.';
 
-// Stil aus dem Abschnittsnamen, z. B. [Strophe 2 Rap], [Part 1], [Bridge Scream], [Refrain clean]
-const STYLE_KW = [[/\b(rap|part|trap)\b|doubletime/i, 'rap'], [/scream|shout|gang|growl|callout|ansage/i, 'shout'], [/clean|gesungen|\bsing|melod|gesang/i, 'sung']];
+// Stil aus dem Abschnittsnamen, z. B. [Verse 2 Rap], [Part 1], [Bridge Scream], [Chorus clean], [Chorus mix]
+const STYLE_KW = [[/\bmix|clean\s*[+&/,]|[+&/,]\s*clean|(scream|shout)s?\s*[+&/,]|[+&/,]\s*(scream|shout)/i, 'mix'], [/\b(rap|part|trap)\b|doubletime/i, 'rap'],
+  [/scream|shout|gang|growl|callout|ansage/i, 'shout'], [/clean|gesungen|\bsing|melod|gesang/i, 'sung']];
 
 /**
- * Stil eines Abschnitts: {id, how, why}. how: 'du' (von Hand gesetzt), 'name' (aus der Überschrift), 'typ' (aus dem Abschnittstyp), 'auto' (aus dem Text).
- * Automatisch: dichte Reime oder schneller Flow (ab 4 Silben pro Sekunde) → Rap; kurze, harte Zeilen → Shout; sonst Gesang.
+ * Stil eines Abschnitts: {id, how, why}. how: 'du' (von Hand gesetzt), 'name' (aus der Überschrift), 'caps' (GROSSBUCHSTABEN), 'typ' (aus dem Abschnittstyp), 'auto' (aus dem Text).
+ * GROSSBUCHSTABEN: alle Zeilen → Shout, ein Teil → Clean + Shout (außer in Rap-Parts).
+ * Sonst automatisch: dichte Reime oder schneller Flow (ab 4 Silben pro Sekunde) → Rap; kurze, harte Zeilen → Shout; sonst Clean.
  */
 export function styleOf(sec, o = {}) {
   const lang = o.lang || 'de', bpm = +o.bpm || 0, beats = o.beats || 8, man = o.styles && o.styles[sec.name];
   if (STYLES[man]) return { id: man, how: 'du', why: 'von dir gesetzt' };
   for (const [re, id] of STYLE_KW) if (re.test(sec.name)) return { id, how: 'name', why: 'aus der Überschrift' };
+  const L = sec.lines, caps = L.filter(l => l.caps).length, base = baseStyle(sec, lang, bpm, beats);
+  if (caps && base.id !== 'rap') return caps === L.length ? { id: 'shout', how: 'caps', why: 'alles in Großbuchstaben' } : { id: 'mix', how: 'caps', why: `${caps} von ${L.length} Zeilen in Großbuchstaben` };
+  return base;
+}
+function baseStyle(sec, lang, bpm, beats) {
   if (sec.type === 'Breakdown') return { id: 'shout', how: 'typ', why: 'Breakdown' };
   if (/Refrain|Pre-Chorus|Post-Chorus/.test(sec.type)) return { id: 'sung', how: 'typ', why: 'Refrain-Teil' };
   const L = sec.lines; if (!L.length) return { id: 'sung', how: 'auto', why: '' };
@@ -499,6 +535,14 @@ export function styleOf(sec, o = {}) {
   if (sps >= 4) return { id: 'rap', how: 'auto', why: 'schneller Flow' };
   if (avg <= 7 && L.length >= 2 && punchOf(L, lang).plos >= 0.45) return { id: 'shout', how: 'auto', why: 'kurze, harte Zeilen' };
   return { id: 'sung', how: 'auto', why: 'erzählt, Platz für Melodie' };
+}
+
+/** Wie gut sich die betonten Vokale halten lassen: offen 1, mittel 0,6, geschlossen 0,3. Durchschnitt über alle betonten Silben. */
+const HOLDW = { o: 1, m: 0.6, c: 0.3 };
+export function holdOf(lines) {
+  let s = 0, n = 0;
+  lines.forEach(l => l.words.forEach((x, i) => { const sv = l.kl && l.kl.words[i].sv; if (sv && (x.st.includes(1) || i === l.words.length - 1)) { s += HOLDW[sv.cls]; n++; } }));
+  return n ? s / n : 0;
 }
 
 export const LIMITS = { rdRap: 0.55, rdTrap: 0.4, multiRap: 2, multiTrap: 1, plosOk: 0.42, plosMid: 0.3 };
@@ -531,13 +575,14 @@ export function songCheck(A, o = {}) {
   const secs = live.map(sec => ({ sec, ...styleOf(sec, { lang, bpm, beats: A.beats, styles: o.styles }) }));
   const of = id => secs.filter(x => x.id === id), lines = X => X.flatMap(x => x.sec.lines);
   const all = lines(secs), verse = live.filter(s => s.type === 'Strophe' || /^Teil/.test(s.type)).flatMap(s => s.lines);
-  const H = hookOf(A, o.title, lang), hs = H && secs.find(x => x.sec === H.sec), rapX = of('rap'), rapL = lines(rapX), shoutL = lines(of('shout'));
+  const H = hookOf(A, o.title, lang), hs = H && secs.find(x => x.sec === H.sec), rapX = of('rap'), rapL = lines(rapX);
+  const shoutL = secs.flatMap(x => x.sec.lines.filter(l => voiceOf(l, x.id) === 'shout')), cleanH = hs ? H.sec.lines.filter(l => voiceOf(l, hs.id) === 'clean') : [];
   const avg = L => (L.length ? L.reduce((s, l) => s + l.syl, 0) / L.length : 0), ids = L => L.map(l => l.i);
   const add = (id, name, st, val, x = {}) => out.push({ id, name, scope: '', st, val, why: '', tip: '', lines: [], ...x });
   if (!all.length) return { crit: [], ok: 0, total: 0, hook: H, secs };
 
   // Flow-Dichte: jeder Abschnitt im Bereich seines Stils
-  const dWhy = 'Silben pro Schlag, gemessen am Stil jedes Abschnitts: Rap-Parts etwa 1,5 bis 4, Gesang 0,5 bis 2,2, Shouts 0,4 bis 3 (ein Breakdown darf fast leer sein).';
+  const dWhy = 'Silben pro Schlag, gemessen am Stil jedes Abschnitts: Rap-Parts etwa 1,5 bis 4, Clean 0,5 bis 2,2, Clean + Shout 0,4 bis 2,2, Shouts 0,4 bis 3 (ein Breakdown darf fast leer sein).';
   if (!bpm) add('dens', 'Flow-Dichte', 'na', 'Tempo fehlt', { why: dWhy, tip: 'Trag das Tempo ein oder tippe es, dann misst Textwerk die Dichte. Bei Half-Time-Beats das gezählte Tempo nehmen, z. B. 140 statt 70.' });
   else {
     const rows = secs.map(x => {
@@ -556,7 +601,7 @@ export function songCheck(A, o = {}) {
   if (!H) add('hook', 'Hook', 'mid', 'kein Refrain markiert', { why: 'Der Teil, den man nach dem Hören noch im Kopf hat.', tip: 'Im Hardcore und Deathcore geht es auch ohne. Sonst markier den Teil, der hängen bleiben soll, als [Refrain] oder [Hook]. Wiederholst du ihn, reicht ein leerer [Refrain] an der Stelle.' });
   else {
     const S = STYLES[hs.id], sub = [];
-    if (H.avg > S.hookMax) sub.push(`Die Zeilen haben Ø ${d1(H.avg)} Silben, für einen ${hs.id === 'sung' ? 'gesungenen' : hs.id === 'rap' ? 'gerappten' : 'geschrienen'} Refrain eher bis ${S.hookMax}.`);
+    if (H.avg > S.hookMax) sub.push(`Die Zeilen haben Ø ${d1(H.avg)} Silben, für einen ${{ sung: 'Clean-Refrain', mix: 'gemischten Refrain', rap: 'gerappten Refrain', shout: 'geschrienen Refrain' }[hs.id]} eher bis ${S.hookMax}.`);
     if (H.rep < 0.2) sub.push(`Wenig Wiederholung: ${pc(H.rep)} der Wörter kehren im Refrain wieder.`);
     if (H.hasTitle === false) sub.push('Der Titel kommt im Refrain nicht vor.');
     if (H.times < 2) sub.push('Der Refrain steht nur einmal im Song.');
@@ -571,15 +616,44 @@ export function songCheck(A, o = {}) {
       tip: r > 0.9 ? 'Refrainzeilen kürzen oder die Strophen dichter erzählen.' : 'Der Refrain atmet mehr als die Strophe. Gut so.',
     });
   }
-  if (H && hs.id === 'sung') {
+  // Refrain mit Clean-Anteil: Reim, Breite, Sangbarkeit; gemischt zusätzlich der Wechsel zwischen Clean und Shout
+  if (H && (hs.id === 'sung' || hs.id === 'mix')) {
+    const sc = STYLES[hs.id].name, en = lang === 'en';
     add('rhyme', 'Reim im Refrain', H.rhy >= 0.5 ? 'ok' : H.rhy >= 0.25 ? 'mid' : 'bad', `${pc(H.rhy)} der Refrainzeilen reimen`, {
-      scope: 'Gesang', why: 'Ein Reim kündigt das nächste Wort an: Das macht Mitsingen leicht. In Strophen ist Reim Kür, im gesungenen Refrain fast Pflicht.', meter: { min: 0, max: 1, lo: 0.5, hi: 1, v: H.rhy },
+      scope: sc, why: 'Ein Reim kündigt das nächste Wort an: Das macht Mitsingen leicht. In Strophen ist Reim Kür, im Refrain fast Pflicht.', meter: { min: 0, max: 1, lo: 0.5, hi: 1, v: H.rhy },
       tip: H.rhy >= 0.5 ? 'Passt. Unreine Reime sind oft frischer als reine.' : 'Lass mindestens zwei Refrainzeilen reimen, gern unrein (Assonanz).', lines: ids(H.sec.lines.filter(l => l.kind === 'n')),
     });
-    add('sing', 'Sangbarkeit', H.open >= 0.5 ? 'ok' : H.open >= 0.25 ? 'mid' : 'bad', `${pc(H.open)} der Refrainzeilen enden offen`, {
-      scope: 'Gesang', why: 'Lange Töne am Zeilenende klingen auf offenen Vokalen (a, o, au, ei) frei und laut. Auf i, ü, u wird es eng.', meter: { min: 0, max: 1, lo: 0.5, hi: 1, v: H.open },
-      tip: H.open >= 0.5 ? 'Gut singbar.' : 'Tausch an den Zeilenenden im Refrain Wörter mit i, ü, u gegen Wörter mit a, o, au, ei.', lines: ids(H.sec.lines.filter(l => !(l.kl.end && l.kl.end.cls === 'o'))),
-    });
+    if (cleanH.length) {
+      const a = avg(cleanH), pb = bpm ? a / A.beats : 0;
+      let st = a <= 8 ? 'ok' : a <= 10 ? 'mid' : 'bad'; if (st === 'ok' && pb > 1.4) st = 'mid';
+      add('wide', 'Breite', st, `Ø ${d1(a)} Silben pro Clean-Zeile${bpm ? `, ${d1(pb)} pro Schlag` : ''}`, {
+        scope: 'Clean', why: 'Breite, melodische Refrains wie bei Bad Omens, Sleep Token oder Landmarks tragen wenige Silben auf langen Tönen. Jede Silbe weniger gibt der Melodie Raum.', meter: { min: 3, max: 14, lo: 4, hi: 8, v: a },
+        tip: st === 'ok' ? 'Genug Raum für lange Töne.' : en ? 'Streich Füllwörter (just, so, really, that, all), zieh zwei kurze Wörter zu einem langen Vokal zusammen oder teil die Zeile in zwei.' : 'Streich Füllwörter (doch, noch, so, ja), zieh zwei kurze Wörter zu einem langen Vokal zusammen oder teil die Zeile in zwei.',
+        lines: ids(cleanH.filter(l => l.syl > 8)),
+      });
+      const open = cleanH.filter(l => l.kl.end && l.kl.end.cls === 'o').length / cleanH.length, hold = holdOf(cleanH);
+      const s1 = open >= 0.5 ? 'ok' : open >= 0.25 ? 'mid' : 'bad', s2 = hold >= 0.7 ? 'ok' : hold >= 0.55 ? 'mid' : 'bad', r = RANK[s1] + RANK[s2];
+      add('sing', 'Sangbarkeit', r === 0 ? 'ok' : r <= 2 ? 'mid' : 'bad', `${pc(open)} offene Zeilenenden, Vokale ${pc(hold)} haltbar`, {
+        scope: 'Clean', why: 'Lange Töne klingen auf offenen Vokalen frei und laut, am Zeilenende und auf jeder betonten Silbe. Geschlossene Vokale werden auf hohen Tönen eng.', meter: { min: 0, max: 1, lo: 0.7, hi: 1, v: hold },
+        tip: r === 0 ? 'Gut singbar, die Vokale tragen.' : en ? 'Für lange Töne: o wie in go, home, alone; ai wie in night, why, mind; ay wie in stay, away; ah wie in far, heart. ee und oo (free, through) und kurze Vokale (it, up) werden auf hohen Tönen eng.' : 'Für lange Töne: a, o, au, ei. Wörter mit i, ü, u und kurze Vokale werden auf hohen Tönen eng.',
+        lines: ids(cleanH.filter(l => !(l.kl.end && l.kl.end.cls === 'o') || holdOf([l]) < 0.55)),
+      });
+    }
+    // Clean und Shout im Wechsel: Shouts kurz und hart, Cleans lang und offen
+    const mixX = of('mix');
+    if (mixX.length) {
+      const sh = mixX.flatMap(x => x.sec.lines.filter(l => l.caps)), cl = mixX.flatMap(x => x.sec.lines.filter(l => !l.caps));
+      const why = 'Im Modern Metalcore setzt der Shout den Akzent, und die Clean-Zeile trägt den Refrain weit (Make Them Suffer, Bad Omens, Landmarks). Der Kontrast macht beide größer: Shouts kurz und hart, Cleans lang und offen.';
+      if (!sh.length || !cl.length) add('swap', 'Clean-Shout-Wechsel', 'na', 'Shouts nicht markiert', { scope: 'Clean + Shout', why, tip: 'Schreib die geschrienen Zeilen in GROSSBUCHSTABEN, dann misst Textwerk Shout und Clean getrennt.' });
+      else {
+        const sa = avg(sh), ca = avg(cl), P = punchOf(sh, lang), c1 = sa <= ca, c2 = P.plos >= LIMITS.plosMid, n = (c1 ? 1 : 0) + (c2 ? 1 : 0);
+        add('swap', 'Clean-Shout-Wechsel', n === 2 ? 'ok' : n === 1 ? 'mid' : 'bad', `Shout Ø ${d1(sa)}, Clean Ø ${d1(ca)} Silben`, {
+          scope: 'Clean + Shout', why,
+          tip: n === 2 ? `Klarer Kontrast. ${pc(P.plos)} harte Anlaute in den Shouts.` : [!c1 && 'Die Shouts sind länger als die Cleans: kürzen, bis sie wie eine Ansage klingen.', !c2 && 'Die Shouts sind weich: harte Konsonanten auf die Schläge (b, d, g, k, p, t).'].filter(Boolean).join(' '),
+          lines: ids(sh),
+        });
+      }
+    }
   }
 
   // Rap-Parts: Reimtechnik, Flow-Wechsel, Wortschatz

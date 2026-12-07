@@ -207,15 +207,15 @@ button,input,select,textarea{font:inherit;color:inherit}button{cursor:pointer}
 
 /* Check: Messlatte als Pegelreihe */
 /* Stile: Rap, Gesang, Shout. Eine Farbe pro Stil, überall gleich (Rand im Editor, Leiste im Check, Kriterien) */
-.y-rap{--y:var(--r3)}.y-sung{--y:var(--r4)}.y-shout{--y:var(--rec)}
+.y-rap{--y:var(--r3)}.y-sung{--y:var(--r4)}.y-shout{--y:var(--rec)}.y-mix{--y:var(--r5)}
 .sth{display:flex;align-items:baseline;justify-content:space-between;gap:2px 12px;flex-wrap:wrap;margin:2px 0 8px}
 .sth h3{font-size:20px}.sth span{font-size:13px;color:var(--mut)}
 .stys{display:grid;grid-template-columns:repeat(auto-fit,minmax(165px,1fr));gap:8px;margin-bottom:4px}
-.sty{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:baseline;gap:0 8px;min-height:44px;padding:8px 12px;border:1px solid var(--line);border-left:4px solid var(--y);border-radius:10px;background:var(--card);text-align:left;line-height:1.3}
+.sty{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 8px;min-height:44px;padding:8px 12px;border:1px solid var(--line);border-left:4px solid var(--y);border-radius:10px;background:var(--card);text-align:left;line-height:1.3}
 .sty:hover{border-color:var(--y)}
-.sty b{font-size:15px;overflow-wrap:anywhere}
-.sty span{font-weight:800;font-size:14px;color:var(--y)}
-.sty small{grid-column:1/-1;font-size:12px;color:var(--mut)}
+.sty b{flex:1 1 auto;min-width:0;font-size:15px;overflow-wrap:anywhere}
+.sty span{margin-left:auto;white-space:nowrap;font-weight:800;font-size:14px;color:var(--y)}
+.sty small{flex-basis:100%;font-size:12px;color:var(--mut)}
 .nm small{display:block;width:fit-content;margin-top:3px;padding:1px 7px;border-radius:999px;font-size:11px;font-weight:700;color:var(--y);background:color-mix(in srgb,var(--y) 13%,transparent)}
 .btn[class*=" y-"]{border-color:var(--y);color:var(--y)}
 .g.hd[class*=" y-"]{color:var(--y);font-weight:700}
