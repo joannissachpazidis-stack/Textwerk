@@ -441,6 +441,25 @@ body.hasdeck .bl{scroll-margin-top:calc(150px + var(--dkh,0px))}
 .fm{grid-column:2/4;display:flex;flex-direction:column;line-height:1.3}
 .fm b{font-size:19px;font-weight:800;font-stretch:85%}
 .fm span{font-size:13px;color:var(--mut)}
+.fm .fmx{margin-top:3px;color:var(--ink)}
+/* Was im Song passiert: Abschnitte, Spuren pro Takt, Spektrum */
+.arr{margin-top:14px;padding:16px;border:1px solid var(--line);border-radius:16px;background:var(--card)}
+.arr header{display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:4px 10px}
+.arr h3{font-size:27px}
+.arr header span{font-size:13px;color:var(--mut)}
+.arr-ov{margin:10px 0 14px;padding-left:18px;font-size:14px}.arr-ov li{margin:2px 0}
+.arr-no{margin-top:14px}
+.arr-map{--lw:76px;position:relative;display:grid;gap:3px;touch-action:pan-y;-webkit-user-select:none;user-select:none}
+.arr-s{position:relative;height:44px;margin:0 0 3px var(--lw)}
+.arr-s button{position:absolute;top:0;height:44px;padding:0 5px;border:0;border-radius:6px;box-shadow:inset 0 0 0 1px var(--card);background:var(--c);color:#fff;font-size:12px;font-weight:700;text-align:left;white-space:nowrap;overflow:hidden}
+.arr-l{display:grid;grid-template-columns:var(--lw) minmax(0,1fr);align-items:center;min-height:22px}
+.arr-l span{font-size:12px;line-height:1;color:var(--mut);white-space:nowrap}
+.arr-l svg{display:block;width:100%;height:22px;fill:var(--ink);background:var(--soft);border-radius:3px}
+.arr-l line{stroke:var(--card);stroke-width:2;vector-effect:non-scaling-stroke}
+.arr-sp canvas{display:block;width:100%;height:56px;border-radius:3px;background:var(--card);color:var(--ink);box-shadow:inset 0 0 0 1px var(--line)}
+.arr-c{position:absolute;top:0;bottom:0;width:2px;margin-left:-1px;background:#ff2d48;pointer-events:none}
+.arr-rd{min-height:2.6em;margin:10px 0 0;font-size:13px;font-variant-numeric:tabular-nums}
+.plr .plt{grid-column:1/-1;font-size:13px}
 .fr label{min-width:0}.fr label:nth-of-type(1){grid-column:2}
 .fr select.f{min-height:42px;padding:6px 8px}
 .fx{grid-column:1/4;display:flex;flex-wrap:wrap;justify-content:flex-end;gap:6px}

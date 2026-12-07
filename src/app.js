@@ -1,6 +1,7 @@
-// Textwerk – Oberfläche, Speicher, Coach. Reine Analyse steckt in text.js und audio.js.
+// Textwerk – Oberfläche, Speicher, Coach. Reine Analyse steckt in text.js, audio.js, mix.js und song.js.
 import { BPB, CL, INSTR, VCAT, STYLES, STYLE_IDS, REFS, SECTIONS, SCENE, styleOf, voiceOf, analyze, mkLine, klangLine, lexLine, coachLines, lineDiff, songCheck, ownRhymes, nextTarget } from './text.js';
-import { analyzeAll, peaksOf, feelingOf, LABELS } from './audio.js';
+import { peaksOf, feelingOf, LABELS } from './audio.js';
+import { analyzeAll, describe, sentence, overview, chordName, FEEL } from './mix.js';
 import { gridOf, posAt, barsIn, snapTo, timeline, placesOf, occurrences, mapSegs, assess, aimOf, aimKind, skeletonOf, segNames, showLabel, FEELS, GENRES, VOICES, PERSP } from './song.js';
 import { createDeck, segColor } from './deck.js';
 
@@ -19,7 +20,7 @@ const ICON = {
 const ST = { ok: 'auf Genre-Niveau', mid: 'knapp daneben', bad: 'deutlich daneben', na: 'nicht messbar' };
 
 let mixShown = '', songs = {}, curId = null, dirty = false, store = null, saveT = 0, anT = 0, A = null, R = null, sampleFn = null, busy = false;
-let buf = null, bufFor = '', tl = null, step = 'demo', aiBusy = false, toastT = 0, playAt = null;
+let buf = null, bufFor = '', tl = null, step = 'demo', aiBusy = false, toastT = 0, playAt = null, specMem = null;
 let selLine = -1, pr = null, mode = 'rhythm', verCmp = -1, verDel = -1, tab = 'write', openCrit = null, caretLi = -1, radarX = '', corpus = null;
 const saving = {}, again = {};
 const cur = () => songs[curId];
@@ -60,6 +61,7 @@ function loadSong(id) {
   FIELDS.forEach(f => { $('#' + f).value = s[f] ?? ''; }); $('#bars').value = String(s.bars || 2); $('#meter').value = s.meter || '4/4'; $('#lang').value = s.lang || 'en';
   $('#sampleNote').hidden = !s.sample; selLine = -1; verCmp = -1; openCrit = null; caretLi = -1; radarX = '';
   if (!s.audio) step = 'demo';
+  if (s.audio && s.audio.t0) s.audio.t0 = 0; // Takt 1 = Anfang der Datei (so wird aus Logic gebounct)
   renderHead(); renderLib(); runAnalysis(true); renderRadar(); renderDemo(); attachDemo(); renderAnswers(); renderVersions(); renderIdeaActs(); showImp(); lsSave();
 }
 
@@ -485,9 +487,10 @@ $('#play').addEventListener('click', () => {
 const bufKey = s => (s && s.audio ? `${s.id}|${s.audio.file}|${s.audio.size || ''}` : '');
 function toast(t) { const el = $('#toast'); el.textContent = t; el.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => { el.hidden = true; }, 3200); }
 const IDB = (() => { let p = null; return () => p || (p = new Promise((res, rej) => { try { const r = indexedDB.open('textwerk', 1); r.onupgradeneeded = () => r.result.createObjectStore('demos'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); } catch (e) { rej(e); } })); })();
-async function idbPut(id, f) {
+// extra: Spektrogramm der Analyse (zu groß fürs Konto, gehört zur Datei)
+async function idbPut(id, f, extra = {}) {
   try {
-    const db = await IDB(); await new Promise((res, rej) => { const t = db.transaction('demos', 'readwrite'); t.objectStore('demos').put({ name: f.name, size: f.size, blob: f }, id); t.oncomplete = res; t.onerror = () => rej(t.error); t.onabort = () => rej(t.error); });
+    const db = await IDB(); await new Promise((res, rej) => { const t = db.transaction('demos', 'readwrite'); t.objectStore('demos').put({ name: f.name, size: f.size, blob: f, ...extra }, id); t.oncomplete = res; t.onerror = () => rej(t.error); t.onabort = () => rej(t.error); });
     // höchstens vier Demos auf dem Gerät, die ältesten fliegen raus
     let L = []; try { L = JSON.parse(localStorage.getItem('textwerk.demos') || '[]'); } catch (e) { L = []; }
     L = [id, ...L.filter(x => x !== id)]; const out = L.slice(4); L = L.slice(0, 4); try { localStorage.setItem('textwerk.demos', JSON.stringify(L)); } catch (e) { /* egal */ }
@@ -497,17 +500,27 @@ async function idbPut(id, f) {
 }
 async function idbGet(id) { try { const db = await IDB(); return await new Promise((res, rej) => { const r = db.transaction('demos').objectStore('demos').get(id); r.onsuccess = () => res(r.result || null); r.onerror = () => rej(r.error); }); } catch (e) { return null; } }
 async function decode(ab) { const AC = window.OfflineAudioContext || window.webkitOfflineAudioContext; const c = new AC(1, 2, 44100); return await new Promise((res, rej) => { const p = c.decodeAudioData(ab, res, rej); if (p && p.then) p.then(res, rej); }); }
+// Seitensignal (L−R)/2 für die Stereobreite; mono: null
+function sideOf(ab) { if (ab.numberOfChannels < 2) return null; const L = ab.getChannelData(0), R = ab.getChannelData(1), n = ab.length, y = new Float32Array(n); for (let i = 0; i < n; i++) y[i] = 0.5 * (L[i] - R[i]); return y; }
 function mono(ab) { const n = ab.length, x = new Float32Array(n); for (let c = 0; c < ab.numberOfChannels; c++) { const d = ab.getChannelData(c); for (let i = 0; i < n; i++) x[i] += d[i] / ab.numberOfChannels; } return x; }
-function inWorker(x, sr, bpb, onStep) {
+function inWorker(x, sr, bpb, onStep, side = null, bpm = 0) {
   return new Promise((res, rej) => {
     let w; try { w = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' }); } catch (e) { rej(e); return; }
     const end = () => { clearTimeout(to); w.terminate(); }, to = setTimeout(() => { end(); rej(new Error('Zeitüberschreitung')); }, 240000);
     w.onmessage = e => { const d = e.data; if (d.step) { onStep(d.step); return; } end(); if (d.done) res(d.done); else rej(new Error(d.error)); };
     w.onerror = e => { end(); rej(e); };
-    w.postMessage({ x, sr, bpb }, [x.buffer]);
+    w.postMessage({ x, sr, bpb, side, bpm }, side ? [x.buffer, side.buffer] : [x.buffer]);
   });
 }
-const PSTEPS = [['read', 'Datei lesen'], ['tempo', 'Tempo'], ['grid', 'Takt 1'], ['key', 'Tonart'], ['energy', 'Energie'], ['form', 'Form'], ['wave', 'Wellenform']];
+const PSTEPS = [['read', 'Datei lesen'], ['tempo', 'Tempo'], ['key', 'Tonart'], ['energy', 'Energie'], ['drums', 'Schlagzeug'], ['layers', 'Instrumente'], ['chords', 'Akkorde'], ['form', 'Form'], ['wave', 'Wellenform']];
+// Analyse im Worker, sonst im Haupt-Thread. bpm: festes Tempo (½ oder ×2 von Hand)
+async function runMix(ab, bpb, bpm = 0) {
+  try { return await inWorker(mono(ab), ab.sampleRate, bpb, prog, sideOf(ab), bpm); }
+  catch (e) { prog('tempo'); await new Promise(z => setTimeout(z, 40)); try { return analyzeAll(mono(ab), ab.sampleRate, bpb, () => {}, sideOf(ab), bpm); } catch (err) { return null; } }
+}
+function keepSpec(s, v, hz) { specMem = v ? { id: s.id, v, hz } : null; }
+const specOf = s => (specMem && specMem.id === s.id ? specMem : null);
+async function idbSpec(id, v, hz) { try { const rec = await idbGet(id); if (!rec) return; const db = await IDB(); const t = db.transaction('demos', 'readwrite'); t.objectStore('demos').put({ ...rec, spec: v, specHz: hz }, id); } catch (e) { /* egal */ } }
 function prog(cur2) {
   const i = PSTEPS.findIndex(p => p[0] === cur2); $('#prog').hidden = i < 0; if (i < 0) return;
   $('#pbar').style.width = `${Math.round(((i + 0.5) / PSTEPS.length) * 100)}%`;
@@ -515,26 +528,24 @@ function prog(cur2) {
 }
 function setBuf(ab, s, detail) { buf = ab; bufFor = bufKey(s); deck.setBuffer(ab, detail || peaksOf(mono(ab), Math.min(48000, Math.ceil(ab.duration * 60)))); }
 // Datei verwenden: gleiche Demo (Länge, Name oder Größe) wird nur verbunden, eine neue analysiert.
-// Neue Fassung mit gleicher Länge (neuer Bounce): Form, Takt 1, Loops und eingeklopfte Zeilen bleiben.
+// Neue Fassung mit gleicher Länge (neuer Bounce): Form, Loops und eingeklopfte Zeilen bleiben.
 async function useFile(f, force = false) {
   const s = cur(); if (!f) return; $('#aMsg').textContent = ''; prog('read'); deck.pause();
   let ab; try { ab = await decode(await f.arrayBuffer()); } catch (e) { prog(''); $('#aMsg').textContent = 'Diese Datei konnte nicht gelesen werden. WAV, AIFF und MP3 gehen.'; return; }
   if (cur() !== s) { prog(''); return; }
   const old = s.audio, sameLen = old && Math.abs(ab.duration - old.dur) < 1;
-  if (sameLen && !force && old.peaks && (f.name === old.file || f.size === old.size)) { old.file = f.name; old.size = f.size; setBuf(ab, s); idbPut(s.id, f); prog(''); touch(); toast(`„${f.name}“ verbunden.`); renderDemo(); return; }
-  const bpb = BPB[s.meter] || 4; let r = null;
-  try { r = await inWorker(mono(ab), ab.sampleRate, bpb, prog); }
-  catch (e) { prog('tempo'); await new Promise(z => setTimeout(z, 40)); try { r = analyzeAll(mono(ab), ab.sampleRate, bpb); } catch (err) { r = null; } }
+  if (sameLen && !force && old.peaks && old.mix && (f.name === old.file || f.size === old.size)) { old.file = f.name; old.size = f.size; setBuf(ab, s); const sp = specOf(s); idbPut(s.id, f, sp ? { spec: sp.v, specHz: sp.hz } : {}); prog(''); touch(); toast(`„${f.name}“ verbunden.`); renderDemo(); return; }
+  const r = await runMix(ab, BPB[s.meter] || 4);
   prog(''); if (!r) { $('#aMsg').textContent = 'Die Analyse hat nicht geklappt. Versuch es noch einmal oder mit einer anderen Datei.'; return; }
   if (cur() !== s) return;
-  const { detail, ...rest } = r, keep = sameLen && old.struct;
-  s.audio = { file: f.name, size: f.size, ...rest, ...(keep ? { struct: old.struct, t0: old.t0 ?? rest.t0 } : {}), at: Date.now() };
+  const { detail, spec, specHz, ...rest } = r, keep = sameLen && old.struct;
+  s.audio = { file: f.name, size: f.size, ...rest, ...(keep ? { struct: old.struct } : {}), at: Date.now() };
   if (!keep) { s.sync = {}; s.loops = []; }
   if (r.bpm) s.bpm = String(r.bpm); if (r.keyName) s.key = r.keyName; if (!s.title) s.title = f.name.replace(/\.[^.]+$/, '').replace(/[_]+/g, ' ').trim();
-  setBuf(ab, s, detail); idbPut(s.id, f);
+  setBuf(ab, s, detail); keepSpec(s, spec, specHz); idbPut(s.id, f, { spec, specHz });
   ['title', 'bpm', 'key'].forEach(k => { $('#' + k).value = s[k] ?? ''; });
   touch(); renderHead(); runAnalysis(true); renderDemo();
-  toast(keep ? 'Neue Fassung, gleiche Länge: Form, Loops und Zeilenzeiten bleiben.' : `${r.bpm} BPM, ${r.keyName}. Form erkannt.`);
+  toast(keep ? 'Neue Fassung, gleiche Länge: Form, Loops und Zeilenzeiten bleiben.' : `${r.bpm} BPM, ${r.keyName}. Form und Instrumente erkannt.`);
   requestAnimationFrame(() => $('#aRes').scrollIntoView({ block: 'start', behavior: 'smooth' }));
 }
 // Gespeicherte Demo dieses Songs vom Gerät holen
@@ -543,7 +554,8 @@ async function attachDemo() {
   if (!s.audio) { buf = null; bufFor = ''; deck.setBuffer(null); return; }
   if (buf && bufFor === k) return; buf = null; bufFor = ''; deck.setBuffer(null);
   const rec = await idbGet(s.id); if (!rec || cur() !== s || (s.audio.size && rec.size !== s.audio.size)) return;
-  try { const ab = await decode(await rec.blob.arrayBuffer()); if (cur() === s) setBuf(ab, s); } catch (e) { /* dann von Hand verbinden */ }
+  if (rec.spec) keepSpec(s, rec.spec, rec.specHz);
+  try { const ab = await decode(await rec.blob.arrayBuffer()); if (cur() === s) { setBuf(ab, s); if (tab === 'demo' && step === 'demo') renderDemo(); } } catch (e) { /* dann von Hand verbinden */ }
 }
 $('#file').addEventListener('change', e => { useFile(e.target.files[0]); e.target.value = ''; });
 $('#dkFile').addEventListener('change', e => { useFile(e.target.files[0]); e.target.value = ''; });
@@ -608,13 +620,14 @@ function renderDemo() {
   $('#drop').classList.toggle('small', !!a); $('#skipDemo').hidden = !!a;
   if (step === 'set') { renderSet(); return; }
   if (!a) { $('#aRes').innerHTML = ''; return; }
-  const T = gridOf(a.bpm, a.t0, s.meter), names = segNames(a.struct || [], lang()), occ = occurrences(A), map = a.struct ? mapSegs(a.struct, occ) : [];
-  const tm = bpm => (bpm < 90 ? 'langsam' : bpm < 125 ? 'mittel' : 'schnell'), half = a.bpm >= 130 ? `, Half-Time ${Math.round(a.bpm / 2)}` : '';
+  const T = gridOf(a.bpm, 0, s.meter), names = segNames(a.struct || [], lang()), occ = occurrences(A), map = a.struct ? mapSegs(a.struct, occ) : [];
+  const D = describe(a.mix, a.struct, a.bpm, T.bpb);
+  const tm = bpm => (bpm < 90 ? 'langsam' : bpm < 125 ? 'mittel' : 'schnell'), half = a.bpm >= 130 ? `, Half-Time ${num(a.bpm / 2, a.bpm % 2 ? 2 : 0)}` : '';
   const rows = (a.struct || []).map((g, j) => {
     const m = map[j], bars = barsIn(g.a, g.b, T), o = m >= 0 ? occ[m] : null, n = o ? o.lines.length : 0, per = +s.bars || 2;
     const fit = !o ? (/Intro|Outro|Solo/.test(g.label) ? 'instrumental' : 'noch kein Text') : !n ? `Text: ${o.sec.name}, noch leer` : Math.abs(n * per - bars) <= 1 ? `${n} Zeilen × ${per} Takte, passt` : n * per < bars ? `${n} Zeilen, ${bars - n * per} Takte frei` : `${n} Zeilen, ${n * per - bars} Takte zu viel`;
     return `<li class="fr" style="--c:${segColor(g.label)}"><button type="button" class="fp" data-fp="${j}" aria-label="${esc(names[j])} loopen und abspielen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l11-6.5z" fill="currentColor"/></svg></button>
-      <div class="fm"><b>${esc(names[j])}</b><span>${fmt(g.a)}–${fmt(g.b)} · ${bars} Takte · ${esc(fit)}</span></div>
+      <div class="fm"><b>${esc(names[j])}</b><span>${fmt(g.a)}–${fmt(g.b)} · ${bars} Takte · ${esc(fit)}</span>${D[j] ? `<span class="fmx">${esc(sentence(D[j]))}</span>` : ''}</div>
       <label><span class="sr">Art von ${esc(names[j])}</span><select class="f" data-fl="${j}">${LABELS.map(L => `<option value="${L}"${L === g.label ? ' selected' : ''}>${esc(LBL(L))}</option>`).join('')}</select></label>
       <label><span class="sr">Text für ${esc(names[j])}</span><select class="f" data-ft="${j}"><option value="">Text: automatisch${!g.txt && o ? ` (${esc(o.sec.name)})` : ''}</option><option value="-"${g.txt === '-' ? ' selected' : ''}>ohne Text</option>${occ.map(q => `<option value="${esc(q.key)}"${g.txt === q.key ? ' selected' : ''}>Text: ${esc(q.sec.name)}${q.key.endsWith('@1') ? '' : ` (${q.key.split('@')[1]}.)`}</option>`).join('')}</select></label>
       <span class="fx"><button type="button" class="btn sm" data-fs="${j}">Am Playhead teilen</button>${j < a.struct.length - 1 ? `<button type="button" class="btn sm" data-fm="${j}">Mit nächstem verbinden</button>` : ''}</span></li>`;
@@ -622,27 +635,72 @@ function renderDemo() {
   $('#aRes').innerHTML = `<div class="kv">
     <div class="st"><b>${esc(a.bpm)}</b><span>BPM, ${tm(a.bpm)}${half}</span><div class="half"><button type="button" data-tm="0.5" aria-label="Halbes Tempo">½</button><button type="button" data-tm="2" aria-label="Doppeltes Tempo">×2</button></div></div>
     <div class="st"><b>${esc(a.keyName)}</b><span>Tonart, Sicherheit ${esc(a.conf)}${a.conf !== 'hoch' ? `, evtl. ${esc(a.alt)}` : ''}</span></div>
-    <div class="st"><b>${num(a.t0 || 0, 2)} s</b><span>Takt 1</span><div class="half"><button type="button" data-t0="ph" title="Takt 1 auf die Abspielposition setzen">Auf Playhead</button></div></div>
-    <div class="st"><b>${fmt(a.dur)}</b><span>${esc(s.meter || '4/4')}, Dynamik ${esc(a.range)} dB</span></div></div>
+    ${a.tune ? `<div class="st"><b>${esc(a.tune.note)}</b><span>tiefster Riff-Ton${a.tune.tune ? `, ${esc(a.tune.tune)}` : ''}</span></div>` : ''}
+    <div class="st"><b>${fmt(a.dur)}</b><span>${esc(s.meter || '4/4')}, Takt 1 am Anfang, Dynamik ${esc(a.range)} dB</span></div></div>
+    ${arrHTML(s, a, D, names, T)}
     ${buf ? '' : '<p class="hint">Zum Anhören die Datei einmal auswählen, oben im Deck oder hier mit „Neue Fassung laden“. Gleiche Länge und gleicher Name verbinden nur, ohne neu zu analysieren.</p>'}
     ${a.struct ? `<div class="formh"><h3>Form</h3><p class="hint">Automatisch erkannt. Namen, Grenzen und Text-Zuordnung kannst du korrigieren. ▶ loopt einen Abschnitt.</p></div><ol class="form">${rows}</ol>` : '<p class="hint">Keine Form erkannt: Die Aufnahme braucht ein klares Tempo und mindestens 8 Takte.</p>'}
     <div class="row cta"><button class="btn pri" type="button" id="toSet">Weiter: Einschätzung und Setting</button><button class="btn" type="button" id="reAn"${buf ? '' : ' disabled'}>Neu analysieren</button></div>`;
+  paintSpec();
 }
+// Was im Song passiert: Abschnitte, Spuren pro Takt (0–9, Höhe = Stärke), Spektrogramm, Ablesezeile
+const LANES = [['dr', 'Schlagzeug'], ['lo', 'Low End'], ['gt', 'Gitarren'], ['ck', 'Stakkato'], ['pd', 'Flächen'], ['hi', 'Höhen'], ['w', 'Breite']];
+function arrHTML(s, a, D, names, T) {
+  if (!a.mix) return `<p class="hint arr-no">Diese Demo wurde vor der Instrumenten-Analyse geladen. ${buf ? '„Neu analysieren“ unten' : 'Die Datei einmal neu laden, dann'} erkennt Schlagzeug, Gitarren, Flächen, Low End und Akkorde.</p>`;
+  if (!D.length) return `<p class="hint arr-no">Das Tempo wurde von Hand geändert. ${buf ? '„Neu analysieren“ unten' : 'Die Datei einmal neu laden, dann'} legt Schlagzeug, Gitarren und Akkorde auf das neue Raster.</p>`;
+  const M = a.mix, dur = a.dur, bar = T.bar, nb = M.e.length, pc = t => `${((100 * t) / dur).toFixed(3)}%`;
+  const lane = ([k, n]) => (M[k] ? `<div class="arr-l"><span>${n}</span><svg viewBox="0 0 ${dur.toFixed(2)} 9" preserveAspectRatio="none" aria-hidden="true">${M[k].map((v, b) => (v > 0 ? `<rect x="${(b * bar + bar * 0.12).toFixed(2)}" y="${9 - v}" width="${(bar * 0.76).toFixed(2)}" height="${v}"/>` : '')).join('')}${a.struct.slice(1).map(g => `<line x1="${g.a}" x2="${g.a}" y1="0" y2="9"/>`).join('')}</svg></div>` : '');
+  const ov = overview(D, M, a.tune);
+  return `<section class="arr" aria-label="Was im Song passiert"><header><h3>Was im Song passiert</h3><span>aus dem Mix geschätzt, ohne Einzelspuren</span></header>
+    <ul class="arr-ov">${ov.map(t => `<li>${esc(t)}</li>`).join('')}</ul>
+    <div class="arr-map" id="arrMap" data-nb="${nb}">
+      <div class="arr-s">${a.struct.map((g, j) => `<button type="button" data-fp="${j}" style="left:${pc(g.a)};width:${pc(g.b - g.a)};--c:${segColor(g.label)}" aria-label="${esc(names[j])} loopen">${esc(names[j])}</button>`).join('')}</div>
+      ${LANES.map(lane).join('')}
+      ${specOf(s) ? '<div class="arr-l arr-sp"><span>Spektrum</span><canvas id="arrSpec" width="480" height="48" aria-hidden="true"></canvas></div>' : ''}
+      <i class="arr-c" hidden></i>
+    </div>
+    <p class="arr-rd" id="arrRd" aria-live="polite">Tipp auf eine Stelle: Werte dieses Takts. Die Balken zeigen die Stärke jeder Spur relativ zum Song (0–9).</p>
+    <p class="fine">Geschätzt aus der Stereosumme: Kick, Snare und Hi-Hats nach Frequenz und Anschlag, Gitarren an Helligkeit und Verzerrung, Flächen an gehaltenen Tönen. Stimmen in der Demo gelten als Stilmittel und werden nicht ausgewertet.</p></section>`;
+}
+// Spektrogramm: tief unten, hoch oben; Farbe von Fläche zu Tinte (hell und dunkel)
+function paintSpec() {
+  const c = $('#arrSpec'), sp = specOf(cur()); if (!c || !sp) return;
+  const cs = getComputedStyle(c), rgb = v => (v.match(/\d+(\.\d+)?/g) || [0, 0, 0]).slice(0, 3).map(Number), lo = rgb(cs.backgroundColor), hi = rgb(cs.color);
+  const W = 480, H = 48, ctx = c.getContext('2d'), img = ctx.createImageData(W, H);
+  for (let r = 0; r < H; r++) for (let x = 0; x < W; x++) { const v = sp.v[r * W + x] / 255, u = v * v, o = ((H - 1 - r) * W + x) * 4; for (let k = 0; k < 3; k++) img.data[o + k] = Math.round(lo[k] + (hi[k] - lo[k]) * u); img.data[o + 3] = 255; }
+  ctx.putImageData(img, 0, 0);
+}
+// Ablesen: Takt unter dem Finger oder der Maus
+function arrRead(e) {
+  const m = e.target.closest('#arrMap'); if (!m || e.target.closest('.arr-s button')) return; const s = cur(), a = s.audio; if (!a || !a.mix) return;
+  const svg = m.querySelector('svg, canvas'); if (!svg) return; const rc = svg.getBoundingClientRect(), f = (e.clientX - rc.left) / rc.width; if (f < 0 || f > 1) return;
+  const T = gridOf(a.bpm, 0, s.meter), M = a.mix, b = Math.min(M.e.length - 1, Math.floor((f * a.dur) / T.bar)), j = a.struct.findIndex(g => b * T.bar + 0.01 >= g.a && b * T.bar < g.b), names = segNames(a.struct, lang());
+  const D = describe(M, a.struct, a.bpm, T.bpb), d = D[j], cur2 = m.querySelector('.arr-c'); cur2.hidden = false; cur2.style.left = `calc(var(--lw) + (100% - var(--lw)) * ${((b + 0.5) * T.bar) / a.dur})`;
+  const v = LANES.filter(([k]) => M[k]).map(([k, n]) => `${n} ${M[k][b]}`).join(' · '), ch = M.ch[b] >= 0 ? ` · Akkord ${chordName(M.ch[b])}` : '';
+  $('#arrRd').textContent = `Takt ${b + 1} (${fmt(b * T.bar)}) · ${j >= 0 ? names[j] : ''}${d ? ` · ${FEEL[d.feel]}` : ''}${ch} · ${v}`;
+}
+$('#aRes').addEventListener('pointermove', e => { if (e.pointerType === 'mouse') arrRead(e); });
+$('#aRes').addEventListener('pointerdown', arrRead);
 function editStruct(fn) { const s = cur(); fn(s.audio.struct); touch(); refreshTL(); renderEditor(); renderDemo(); }
 $('#aRes').addEventListener('click', e => {
-  const s = cur(), a = s.audio; if (!a) return; const T = gridOf(a.bpm, a.t0, s.meter), b = e.target.closest('button'); if (!b) return;
-  if (b.dataset.tm) { a.bpm = Math.round(a.bpm * +b.dataset.tm); s.bpm = String(a.bpm); $('#bpm').value = s.bpm; a.feeling = feelingOf(a.bpm, a.mode, a.range); touch(); renderHead(); runAnalysis(true); renderDemo(); return; }
-  if (b.dataset.t0) { a.t0 = +deck.pos().toFixed(3); touch(); refreshTL(); renderDemo(); toast(`Takt 1 liegt jetzt bei ${num(a.t0, 2)} s.`); return; }
+  const s = cur(), a = s.audio; if (!a) return; const T = gridOf(a.bpm, 0, s.meter), b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.tm) {
+    a.bpm = +(a.bpm * +b.dataset.tm).toFixed(2); s.bpm = String(a.bpm); $('#bpm').value = s.bpm; a.feeling = feelingOf(a.bpm, a.mode, a.range); touch(); renderHead(); runAnalysis(true); refreshTL(); renderDemo();
+    if (buf) reanalyze({ bpm: a.bpm, keep: true }); return;
+  }
   if (b.dataset.fp) { setTab(mq.matches ? 'demo' : tab); deck.select(+b.dataset.fp, true); return; }
   if (b.dataset.fs) { const j = +b.dataset.fs, g = a.struct[j], t = snapTo(deck.pos(), T, T.bar); if (!(t > g.a + T.bar * 0.5 && t < g.b - T.bar * 0.5)) { toast('Spring erst mit dem Playhead in diesen Abschnitt, an die Stelle, wo der neue beginnt.'); return; } editStruct(S => S.splice(j, 1, { ...g, b: +t.toFixed(2), txt: undefined }, { ...g, a: +t.toFixed(2), txt: undefined })); return; }
   if (b.dataset.fm) { const j = +b.dataset.fm; editStruct(S => { S[j] = { ...S[j], b: S[j + 1].b }; S.splice(j + 1, 1); }); return; }
   if (b.id === 'toSet') { step = 'set'; renderDemo(); window.scrollTo({ top: 0, behavior: 'smooth' }); return; }
   if (b.id === 'reAn' && buf) { reanalyze(); }
 });
-async function reanalyze() {
-  const s = cur(); if (!buf) return; prog('tempo'); let r = null;
-  try { r = await inWorker(mono(buf), buf.sampleRate, BPB[s.meter] || 4, prog); } catch (e) { try { r = analyzeAll(mono(buf), buf.sampleRate, BPB[s.meter] || 4); } catch (err) { r = null; } }
-  prog(''); if (!r || cur() !== s) return; const { detail, ...rest } = r; s.audio = { ...s.audio, ...rest }; s.bpm = String(r.bpm); $('#bpm').value = s.bpm; deck.setBuffer(buf, detail); touch(); renderHead(); runAnalysis(true); renderDemo(); toast('Neu analysiert.');
+// o.bpm: festes Tempo (nach ½ oder ×2), o.keep: Form behalten
+async function reanalyze(o = {}) {
+  const s = cur(); if (!buf) return; prog('tempo'); const r = await runMix(buf, BPB[s.meter] || 4, o.bpm || 0);
+  prog(''); if (!r) { toast('Die Analyse hat nicht geklappt.'); return; } if (cur() !== s) return;
+  const { detail, spec, specHz, ...rest } = r, keep = o.keep && s.audio.struct; s.audio = { ...s.audio, ...rest, ...(keep ? { struct: s.audio.struct } : {}) };
+  s.bpm = String(r.bpm); $('#bpm').value = s.bpm; deck.setBuffer(buf, detail); keepSpec(s, spec, specHz); idbSpec(s.id, spec, specHz);
+  touch(); renderHead(); runAnalysis(true); refreshTL(); renderDemo(); toast(o.bpm ? `Neu analysiert mit ${num(r.bpm, r.bpm % 1 ? 2 : 0)} BPM.` : 'Neu analysiert.');
 }
 $('#aRes').addEventListener('change', e => {
   const sel = e.target; const s = cur(); if (!s.audio || !s.audio.struct) return;
@@ -657,12 +715,12 @@ const brief = s => (s.brief = { feel: [], feelTxt: '', genres: [], voice: 'layer
 function renderSet() {
   const s = cur(), b = brief(s), a = s.audio, x = a ? assess(a, { meter: s.meter, bars: s.bars, voice: b.voice, genres: b.genres, lang: lang() }) : null;
   const as = !x ? `<section class="card asx"><h3>Einschätzung</h3><p class="hint">Ohne Demo gibt es keine Einschätzung aus dem Audio. Lad im ersten Schritt einen Bounce, dann schätzt Textwerk Stil, Feeling und Textplan ab. Das Setting unten kannst du trotzdem festlegen.</p></section>`
-    : `<section class="card asx"><header><h3>Einschätzung</h3><span>aus Tempo, Tonart, Dynamik und Form</span></header>
+    : `<section class="card asx"><header><h3>Einschätzung</h3><span>${x.mix.length ? 'aus Tempo, Tonart, Form und Instrumenten' : 'aus Tempo, Tonart, Dynamik und Form'}</span></header>
       <div class="gn">${x.genres.map(g => `<div class="gr"><span>${esc(g.n)}</span><i style="--w:${g.p}%"></i><b>${g.p} %</b></div>`).join('')}</div>
       <ul class="nt">${x.notes.map(n => `<li>${esc(n)}</li>`).join('')}</ul>
-      ${x.plan.length ? `<h4>Textplan</h4><div class="plan" role="table" aria-label="Textplan">${x.plan.map(p => `<div class="plr" role="row" style="--c:${segColor(a.struct[p.j].label)}"><b role="cell">${esc(p.name)}</b><span role="cell">${fmt(p.a)} · ${p.bars} T.</span><span role="cell">${esc(p.voice)}</span>${p.kind ? `<span role="cell">${p.lines} Zeilen à ${p.syl[0]}–${p.syl[1]} Silben</span>` : ''}</div>`).join('')}</div>` : ''}
-      <p class="fine">Gitarrensound, Beats und Stimme hört die App nicht. Die Nähe zu Genres ist eine Schätzung aus Tempo, Tonart, Dynamik und Form. Entscheiden tust du unten.</p></section>`;
-  const ai = `<section class="card aix"><header><h3>Einschätzung vom Coach</h3>${sampleFn ? `<button class="btn sm" type="button" id="aiRun"${aiBusy ? ' disabled' : ''}>${b.ai ? 'Neu einschätzen' : 'Einschätzen'}</button>` : ''}</header><div class="md" id="aiTxt">${b.ai ? md(b.ai) : aiBusy ? '<p class="think">Hört sich die Zahlen an …</p>' : sampleFn ? '<p class="hint">Der Coach liest Analyse, Form und dein Setting und schätzt Stil, Feeling und Textplan ein. Er hört die Demo nicht, er arbeitet mit den Zahlen.</p>' : '<p class="hint">Der KI-Coach ist in dieser Ansicht nicht verfügbar. Die Einschätzung oben kommt ohne ihn aus.</p>'}</div></section>`;
+      ${x.plan.length ? `<h4>Textplan</h4><div class="plan" role="table" aria-label="Textplan">${x.plan.map(p => `<div class="plr" role="row" style="--c:${segColor(a.struct[p.j].label)}"><b role="cell">${esc(p.name)}</b><span role="cell">${fmt(p.a)} · ${p.bars} T.</span><span role="cell">${esc(p.voice)}</span>${p.kind ? `<span role="cell">${p.lines} Zeilen à ${p.syl[0]}–${p.syl[1]} Silben</span>` : '<span role="cell"></span>'}${p.tags.length ? `<span role="cell" class="plt">${esc(p.tags.join(' · '))}</span>` : ''}</div>`).join('')}</div>` : ''}
+      <p class="fine">${x.mix.length ? 'Geschätzt aus Tempo, Tonart, Dynamik, Form und dem, was im Mix passiert: Schlagzeug, Gitarren, Flächen, Low End. Ohne Einzelspuren, also eine Schätzung.' : 'Geschätzt aus Tempo, Tonart, Dynamik und Form.'} Stimmen in der Demo gelten als Stilmittel und werden nicht ausgewertet. Entscheiden tust du unten.</p></section>`;
+  const ai = `<section class="card aix"><header><h3>Einschätzung vom Coach</h3>${sampleFn ? `<button class="btn sm" type="button" id="aiRun"${aiBusy ? ' disabled' : ''}>${b.ai ? 'Neu einschätzen' : 'Einschätzen'}</button>` : ''}</header><div class="md" id="aiTxt">${b.ai ? md(b.ai) : aiBusy ? '<p class="think">Hört sich die Zahlen an …</p>' : sampleFn ? '<p class="hint">Der Coach liest die Analyse (Form, Schlagzeug, Gitarren, Akkorde), sieht das Spektrogramm, wenn Bilder freigegeben sind, und dein Setting. Daraus schätzt er Stil, Feeling und Textplan ein. Die Demo selbst hört er nicht.</p>' : '<p class="hint">Der KI-Coach ist in dieser Ansicht nicht verfügbar. Die Einschätzung oben kommt ohne ihn aus.</p>'}</div></section>`;
   $('#assess').innerHTML = as + ai;
   const sug = new Set(x ? x.feel : []), gsug = new Set(x ? x.genres.slice(0, 1).map(g => g.n) : []);
   const chips = (L, sel, attr, sg) => L.map(v => `<button type="button" class="chip tg2${sg && sg.has(v) ? ' sug' : ''}" data-${attr}="${esc(v)}" aria-pressed="${sel.includes(v)}">${esc(v)}</button>`).join('');
@@ -708,13 +766,35 @@ function startWriting() {
   else ta.focus();
   window.scrollTo({ top: 0 });
 }
-const ASSESS = 'Schätze die Demo ein, bevor der Text entsteht. Du hörst sie nicht: Du siehst die automatische Analyse (Tempo, Takt-Raster, Tonart, Dynamik, Energie, Form mit Takten) und das Setting des Songwriters. Arbeite damit, ohne dich lange dafür zu entschuldigen. Gliedere so: ### Stil (wo der Song von Tempo, Tonart, Dynamik und Form her steht, welche der genannten Referenzen in Haltung und Technik passen, ob Half-Time-Refrains naheliegen); ### Feeling (was die Musik nahelegt, und wo sie dem Setting des Songwriters widerspricht oder es stützt); ### Textplan (pro Abschnitt eine Zeile: Stimme Clean, Clean + Scream gleichzeitig, Shout oder Rap, Zeilenzahl, Silben pro Zeile, wo der Refrain am breitesten werden kann, wo ein Wechsel als Akzent sitzt); ### 3 Fragen an mich, die das Thema konkret machen (eine Person, ein Ort, ein Moment). Höchstens 260 Wörter.';
+const ASSESS = 'Schätze die Demo ein, bevor der Text entsteht. Du hörst sie nicht direkt: Du siehst die automatische Analyse (Tempo, Tonart, Dynamik, Form mit Takten und pro Abschnitt, was im Mix passiert: Schlagzeug-Feel, Gitarren, Flächen, Low End, Akkorde, Ereignisse) und das Setting des Songwriters. Die Demo ist ein Instrumental; Stimmen darin sind Stilmittel. Arbeite damit, ohne dich lange dafür zu entschuldigen. Gliedere so: ### Stil (wo der Song von Schlagzeug, Gitarren, Tempo, Tonart und Form her steht, welche der genannten Referenzen in Haltung und Technik passen, was Half-Time-Refrains, Blasts, Double-Time oder Breakdowns an den jeweiligen Stellen für den Text bedeuten); ### Feeling (was die Musik nahelegt, und wo sie dem Setting des Songwriters widerspricht oder es stützt); ### Textplan (pro Abschnitt eine Zeile: Stimme Clean, Clean + Scream gleichzeitig, Shout oder Rap, Zeilenzahl, Silben pro Zeile, wo der Refrain am breitesten werden kann, wo ein Wechsel als Akzent sitzt); ### 3 Fragen an mich, die das Thema konkret machen (eine Person, ein Ort, ein Moment). Höchstens 260 Wörter.';
 function paintAI() { const el = $('#aiTxt'); if (el) el.innerHTML = cur().brief.ai ? md(cur().brief.ai) : '<p class="think">Hört sich die Zahlen an …</p>'; const r = $('#aiRun'); if (r) r.disabled = aiBusy; }
 async function aiAssess() {
   if (!sampleFn || aiBusy) return; const s = cur(), b = brief(s); aiBusy = true; b.ai = ''; paintAI();
-  try { const r = await sampleFn(rules() + '\n\n' + context(true) + '\nAUFGABE:\n' + ASSESS, { cache: false, onText: ({ text }) => { b.ai = text; if (cur() === s) paintAI(); } }); b.ai = r.text || b.ai; }
+  try {
+    let images = []; try { const lim = sampleFn.limits ? await sampleFn.limits() : null; if (lim && lim.images) { const bl = await specPng(s); if (bl) images = [bl]; } } catch (e) { images = []; }
+    const img = images.length ? '\nANGEHÄNGT: Spektrogramm der Demo (x: Zeit mit Abschnitten und Takten, y: Frequenz 40 Hz bis 11 kHz logarithmisch, dunkel = laut). Lies daraus Dichte, Pausen, Steigerungen und wo es tief oder hell wird; die Zahlen oben gelten vor deinem Eindruck aus dem Bild.\n' : '';
+    const r = await sampleFn(rules() + '\n\n' + context(true) + img + '\nAUFGABE:\n' + ASSESS, { cache: false, ...(images.length ? { images } : {}), onText: ({ text }) => { b.ai = text; if (cur() === s) paintAI(); } }); b.ai = r.text || b.ai;
+  }
   catch (err) { const c = err && err.code; if (c === 'not_granted') { sampleFn = null; b.ai = ''; } else b.ai = c === 'rate_limited' ? 'Gerade zu viele Anfragen. Versuch es gleich noch einmal.' : (err && err.text) || 'Das hat nicht geklappt. Versuch es gleich noch einmal.'; }
   aiBusy = false; b.ai = (b.ai || '').slice(0, 6000); b.aiAt = Date.now(); touch(s); if (cur() === s && step === 'set') renderSet();
+}
+
+// Spektrogramm als Bild für den Coach: hell, beschriftet mit Abschnitten, Takten und Frequenzen
+async function specPng(s) {
+  const sp = specOf(s), a = s.audio; if (!sp || !a || !a.dur) return null;
+  const W = 1000, H = 420, L = 56, Tp = 44, B = 30, pw = W - L - 12, ph = H - Tp - B, c = document.createElement('canvas'); c.width = W; c.height = H; const x = c.getContext('2d');
+  x.fillStyle = '#fff'; x.fillRect(0, 0, W, H);
+  const sw = 480, sh = 48, im = x.createImageData(sw, sh);
+  for (let r = 0; r < sh; r++) for (let k = 0; k < sw; k++) { const v = sp.v[r * sw + k] / 255, g = Math.round(255 * (1 - v * v)), o = ((sh - 1 - r) * sw + k) * 4; im.data[o] = im.data[o + 1] = im.data[o + 2] = g; im.data[o + 3] = 255; }
+  const tmp = document.createElement('canvas'); tmp.width = sw; tmp.height = sh; tmp.getContext('2d').putImageData(im, 0, 0); x.drawImage(tmp, L, Tp, pw, ph);
+  x.font = '13px sans-serif'; x.fillStyle = '#111'; x.strokeStyle = '#c00'; x.lineWidth = 1.5; x.textBaseline = 'middle';
+  const [f0, f1] = sp.hz || [40, 11000], fy = f => Tp + ph - (Math.log(f / f0) / Math.log(f1 / f0)) * ph;
+  for (const [f, t] of [[50, '50'], [100, '100'], [200, '200'], [500, '500'], [1000, '1k'], [2000, '2k'], [5000, '5k'], [10000, '10k']]) if (f >= f0 && f <= f1) { x.fillText(t + ' Hz', 4, fy(f)); x.fillRect(L - 4, Math.round(fy(f)), 4, 1); }
+  const X = t => L + (t / a.dur) * pw, names = segNames(a.struct || [], lang()), T = gridOf(a.bpm, 0, s.meter);
+  (a.struct || []).forEach((g, j) => { if (j) { x.beginPath(); x.moveTo(X(g.a), Tp - 4); x.lineTo(X(g.a), Tp + ph); x.stroke(); } x.save(); x.beginPath(); x.rect(X(g.a), 0, X(g.b) - X(g.a), Tp); x.clip(); x.fillText(names[j], X(g.a) + 4, 13); x.fillText(fmt(g.a), X(g.a) + 4, 31); x.restore(); });
+  const every = Math.max(4, Math.ceil(a.dur / T.bar / 24 / 4) * 4); x.textBaseline = 'top';
+  for (let b = 0; b * T.bar < a.dur; b += every) { x.fillRect(X(b * T.bar), Tp + ph, 1, 5); if (X(b * T.bar) + 2 + x.measureText('T' + (b + 1)).width <= W) x.fillText('T' + (b + 1), X(b * T.bar) + 2, Tp + ph + 8); }
+  return await new Promise(res => c.toBlob(res, 'image/png'));
 }
 
 /* ---------- Coach ---------- */
@@ -735,7 +815,13 @@ function context(forAssess = false) {
     o += `SETTING DES SONGWRITERS: Feeling ${[...br.feel, br.feelTxt].filter(Boolean).join(', ') || 'offen'}; Stil-Zutaten ${br.genres.join(', ') || 'offen'}; Refrain ${VOICES[br.voice] || 'offen'}; Perspektive ${PERSP[br.persp] || 'offen'}${br.note ? `; was der Song machen soll: ${br.note}` : ''}\n`;
   }
   if (a) {
-    o += `Audio-Analyse der Demo „${a.file}“: ca. ${a.bpm} BPM, ${a.keyName} (Sicherheit ${a.conf}${a.conf !== 'hoch' ? `, evtl. ${a.alt}` : ''}), Länge ${fmt(a.dur)}, Takt 1 bei ${num(a.t0 || 0, 2)} s, Dynamik-Spanne ${a.range} dB, laute Passagen ${(a.segs || []).map(([x, y]) => fmt(x) + '–' + fmt(y)).join(', ') || '–'}, Feeling-Schätzung: ${a.feeling}\n`;
+    o += `Audio-Analyse der Demo „${a.file}“: ca. ${a.bpm} BPM, ${a.keyName} (Sicherheit ${a.conf}${a.conf !== 'hoch' ? `, evtl. ${a.alt}` : ''}), Länge ${fmt(a.dur)}, Takt 1 = Anfang der Datei, Dynamik-Spanne ${a.range} dB, laute Passagen ${(a.segs || []).map(([x, y]) => fmt(x) + '–' + fmt(y)).join(', ') || '–'}, Feeling-Schätzung: ${a.feeling}\n`;
+    o += 'Die Demo ist in der Regel ein reines Instrumental. Stimmen darin sind Stilmittel (Samples, Effekte) und werden nicht ausgewertet.\n';
+    const D = describe(a.mix, a.struct, a.bpm, bpb);
+    if (D.length) {
+      const nm = segNames(a.struct, lang());
+      o += `WAS IN DER DEMO PASSIERT (aus dem Stereo-Mix geschätzt, ohne Einzelspuren; Schichten 0–9 relativ zum Song): ${overview(D, a.mix, a.tune).join(' ')}\n` + D.map(d => { const g = a.struct[d.j], L = d.lay, r = v => (v == null ? '–' : Math.round(v)); return `- ${nm[d.j]} ${fmt(g.a)}–${fmt(g.b)} (Takt ${d.b0 + 1}–${d.b1}): ${sentence(d)} [Drums ${r(L.dr)}, Low End ${r(L.lo)}, Gitarren ${r(L.gt)}, Stakkato ${r(L.ck)}, Flächen ${r(L.pd)}, Höhen ${r(L.hi)}${L.w != null ? `, Breite ${r(L.w)}` : ''}; Kick ${d.kick}/Takt, Hats ${d.hats}/Takt]`; }).join('\n') + '\n';
+    }
     if (tl) o += 'ZEITPLAN DER DEMO (Abschnitt, Zeit, Takte, Text): ' + tl.segs.map(g => `${g.name} ${fmt(g.a)}–${fmt(g.b)} (${g.bars} Takte, ${g.occ ? `Text [${g.occ.sec.name}], ${g.lines.length} Zeilen` : /Intro|Outro|Solo/.test(g.label) ? 'instrumental' : 'noch ohne Text'})`).join(' · ') + '\n';
     if (forAssess) {
       const x = assess(a, { meter: s.meter, bars: s.bars, voice: br && br.voice, genres: br && br.genres, lang: lang() });

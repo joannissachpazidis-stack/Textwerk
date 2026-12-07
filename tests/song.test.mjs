@@ -1,9 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { analyze } from '../src/text.js';
-import { downbeatOf, peaksOf, analyzeAll, tempoOf } from '../src/audio.js';
+import { peaksOf } from '../src/audio.js';
+import { analyzeAll } from '../src/mix.js';
 import { gridOf, posAt, barStart, occurrences, mapSegs, timeline, lineAt, placesOf, assess, aimOf, aimKind, skeletonOf, segNames } from '../src/song.js';
-import { song, AM, CH } from './synth.mjs';
+import { song, AM, CH, BR } from './synth.mjs';
 
 const near = (a, b, d, m) => assert.ok(Math.abs(a - b) <= d, `${m || ''} ${a} statt ${b}`);
 
@@ -17,17 +18,14 @@ test('Takt-Raster: Takt und Schlag zur Zeit', () => {
   assert.equal(barStart(3, g), 4.5);
 });
 
-test('Takt 1 und Wellenform aus synthetischem Audio', () => {
+test('Takt 1 am Anfang und Wellenform aus synthetischem Audio', () => {
+  // Takt 1 liegt immer am Anfang der Datei, auch mit ruhigem Intro ohne Drums
   const V = { bars: 8, chords: AM, level: 0.8, drums: true }, C = { bars: 8, chords: CH, level: 1, drums: true };
-  for (const [bpm, lead] of [[120, 0.73], [146, 1.2], [96, 0]]) {
-    const { x: y, sr } = song(bpm, [V, C]), pad = Math.round(lead * sr), x = new Float32Array(y.length + pad); x.set(y, pad);
-    near(downbeatOf(x, sr, Math.round(tempoOf(x, sr))), lead, 0.04, `Takt 1 bei ${bpm} BPM`);
-  }
-  // ruhiges Intro ohne Drums: die Phase liegt knapp unter einem Schlag, Takt 1 bleibt trotzdem bei 0
-  const q = song(120, [{ bars: 4, chords: AM, level: 0.3 }, V, C]); near(downbeatOf(q.x, q.sr, 120), 0, 0.04, 'Intro ohne Drums');
+  const q = song(120, [{ bars: 4, chords: AM, level: 0.3 }, V, C]), rq = analyzeAll(q.x, q.sr, 4);
+  assert.equal(rq.t0, 0); assert.equal(rq.bpm, 120); assert.equal(rq.struct[0].a, 0);
   const { x, sr } = song(120, [V]), p = peaksOf(x, 100);
   assert.equal(p.length, 100); near(Math.max(...p), 1, 1e-6);
-  const r = analyzeAll(x, sr, 4); assert.equal(r.bpm, 120); assert.equal(r.peaks.length, 600); assert.ok(r.detail.length > 100); assert.ok(r.t0 >= 0 && r.t0 < 0.05);
+  const r = analyzeAll(x, sr, 4); assert.equal(r.bpm, 120); assert.equal(r.peaks.length, 600); assert.ok(r.detail.length > 100); assert.equal(r.t0, 0);
 });
 
 const LY = `[Verse 1]
@@ -95,4 +93,21 @@ test('Einschätzung: Nähe zu Genres, Feeling, Textplan', () => {
   // Pop in Dur, mittleres Tempo
   assert.equal(assess({ ...audio, bpm: 112, mode: 'Dur', range: 6 }, {}).genres[0].n, 'Pop');
   assert.deepEqual(aimOf('rap', 8), [16, 24]); assert.equal(aimKind('mix', 'Strophe'), 'chorus'); assert.equal(aimKind('sung', 'Strophe'), 'clean');
+});
+
+test('Einschätzung mit dem Mix: Gitarren, Half-Time-Refrain, Breakdown, Trap-Beat', () => {
+  const I = { bars: 8, chords: AM, level: 0.5, pad: true }, V = { bars: 8, chords: AM, level: 0.8, kit: 'straight', gtr: 'wall' }, C = { bars: 8, chords: CH, level: 1, kit: 'half', gtr: 'wall', pad: true };
+  const B = { bars: 8, chords: BR, level: 1, kit: 'half', gtr: 'chug', sub: true }, O = { bars: 4, chords: AM, level: 0.4, pad: true };
+  const m = song(120, [I, V, C, V, C, B, C, O], { stereo: true }), r = analyzeAll(m.x, m.sr, 4, () => {}, m.side);
+  const x = assess(r, { meter: '4/4', bars: 2, voice: 'layer', lang: 'en' });
+  assert.equal(x.genres[0].n, 'Modern Metalcore');
+  assert.ok(x.notes.some(n => /Verzerrte Gitarren in 6 von 8/.test(n)), x.notes.join(' | '));
+  assert.ok(x.notes.some(n => /Refrain im Half-Time/.test(n)) && x.notes.some(n => /Breakdown ab 1:20/.test(n)), x.notes.join(' | '));
+  const bd = x.plan.find(p => p.name === 'Breakdown'); assert.equal(bd.voice, 'Shout'); assert.ok(bd.tags.includes('Chugs auf der Kick'));
+  assert.equal(x.plan[0].voice, 'instrumental'); assert.equal(x.plan[2].voice, 'Clean + Scream gleichzeitig');
+  // ½ von Hand: Das Raster der Takte passt nicht mehr, die Mix-Daten bleiben außen vor
+  assert.equal(assess({ ...r, bpm: 60 }, {}).mix.length, 0);
+  // Trap-Beat: 16tel-Hats, 808, keine Gitarren
+  const T = { bars: 8, chords: AM, level: 1, kit: 'trap', sub: true }, t = song(140, [T, { ...T, pad: true }, T, { ...T, pad: true }]);
+  const rt = analyzeAll(t.x, t.sr, 4); assert.equal(assess(rt, {}).genres[0].n, 'Trap');
 });

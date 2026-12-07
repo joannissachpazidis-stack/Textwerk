@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Textwerk Songwriting</title>
-<meta name="claude:search" content="Songwriting-Werkstatt für Songtexte und Demos: Bounce laden, Tempo, Tonart und Form erkennen, Setting festlegen und den Text Takt für Takt zur Wellenform schreiben. Mit Loops, Zeilen auf der Zeitachse, Silben, Reimen, Stil-Check für Metalcore, Rap und Pop und einem KI-Coach. Ähnlich einem Lyric-Notizbuch mit DAW-Timeline.">
+<meta name="claude:search" content="Songwriting-Werkstatt für Songtexte und Demos: Bounce laden, Tempo, Tonart, Form, Schlagzeug-Feel, Gitarren, Synths und Stimmung erkennen, Setting festlegen und den Text Takt für Takt zur Wellenform schreiben. Mit Loops, Zeilen auf der Zeitachse, Silben, Reimen, Stil-Check für Metalcore, Rap und Pop und einem KI-Coach. Ähnlich einem Lyric-Notizbuch mit DAW-Timeline.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,100..900&display=swap" rel="stylesheet">
@@ -138,7 +138,7 @@
  <div class="sh-b">
   <div class="grid2">
    <label>Sprache<select id="lang" class="f"><option value="en">Englisch</option><option value="de">Deutsch</option></select></label>
-   <label>Tempo (BPM)<span class="bpm"><input class="f" id="bpm" type="number" inputmode="numeric" min="40" max="240" placeholder="z. B. 140"><button class="btn" id="tap" type="button">Tap</button></span></label>
+   <label>Tempo (BPM)<span class="bpm"><input class="f" id="bpm" type="number" inputmode="decimal" step="0.01" min="40" max="260" placeholder="z. B. 140"><button class="btn" id="tap" type="button">Tap</button></span></label>
    <label>Takt<select id="meter" class="f"><option>4/4</option><option>3/4</option><option>6/8</option></select></label>
    <label>Takte pro Zeile<select id="bars" class="f"><option value="1">1</option><option value="2">2</option><option value="4">4</option></select></label>
    <label>Tonart<input class="f" id="key" placeholder="z. B. d-Moll" autocomplete="off"></label>

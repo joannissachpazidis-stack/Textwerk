@@ -18,7 +18,7 @@ export function fft(re, im) {
 }
 
 /** Onset-Hüllkurve mit 200 Bildern pro Sekunde: Anstiege in zwei Bändern, gegen den gleitenden Mittelwert, geglättet. */
-function onsets(x, sr) {
+export function onsets(x, sr) {
   const hop = Math.round(sr / 200), fps = sr / hop, N = Math.floor((x.length - 1) / hop); if (N < 8) return { o3: new Float32Array(0), fps, N: 0 };
   const eh = new Float32Array(N), el = new Float32Array(N);
   for (let i = 0; i < N; i++) { let s = 0, l = 0; const o = i * hop; for (let j = 1; j <= hop; j++) { const a = x[o + j], v = a - 0.97 * x[o + j - 1]; s += v * v; l += a * a; } eh[i] = Math.log(1 + (1e3 * s) / hop); el[i] = Math.log(1 + (1e3 * l) / hop); }
@@ -27,6 +27,20 @@ function onsets(x, sr) {
   for (let i = 0; i < N; i++) { acc += on[i]; if (i >= W) acc -= on[i - W]; o2[i] = Math.max(0, on[i] - acc / Math.min(i + 1, W)); }
   const o3 = new Float32Array(N); for (let i = 2; i < N - 2; i++) o3[i] = (o2[i - 2] + 2 * o2[i - 1] + 3 * o2[i] + 2 * o2[i + 1] + o2[i + 2]) / 9;
   return { o3, fps, N };
+}
+
+/**
+ * Tempo genau nachmessen: Takt 1 liegt am Anfang der Datei (so wird aus Logic gebounct), die Schläge also bei 0, P, 2P …
+ * Gesucht wird das Tempo ±1,5 BPM in 0,01er-Schritten, bei dem die Schläge über den ganzen Song am besten auf den Anschlägen liegen.
+ * Ganze BPM (wie in den meisten Logic-Projekten) gewinnen, solange ein krummer Wert nicht klar besser passt.
+ */
+export function refineTempo(x, sr, bpm) {
+  if (!(bpm > 0)) return bpm;
+  const { o3, fps, N } = onsets(x, sr); if (N < fps * 4) return bpm;
+  const score = b => { const P = (60 * fps) / b; let s = 0, c = 0; for (let t = 0; t < N - 1; t += P) { const i = Math.round(t); s += Math.max(o3[i] || 0, o3[i - 1] || 0, o3[i + 1] || 0); c++; } return s / Math.max(1, c); };
+  let best = bpm, bs = -1, bi = bpm, bis = -1;
+  for (let k = -150; k <= 150; k++) { const b = bpm + k / 100, v = score(b); if (v > bs) { bs = v; best = b; } if (k % 100 === 0 && v > bis) { bis = v; bi = b; } }
+  return bs > bis * 1.04 ? +best.toFixed(2) : bi;
 }
 
 /** Tempo in BPM: Onset-Hüllkurve (zwei Bänder) → Autokorrelation mit Prior um 120 BPM. */
@@ -41,8 +55,8 @@ export function tempoOf(x, sr) {
 }
 
 /* Chroma-Hilfen (Tonhöhenklassen-Energie) */
-const NFFT = 8192;
-function chromaKit(sr) {
+export const NFFT = 8192;
+export function chromaKit(sr) {
   const win = new Float64Array(NFFT), pc = new Int8Array(NFFT / 2);
   for (let i = 0; i < NFFT; i++) win[i] = 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / (NFFT - 1));
   for (let k = 0; k < NFFT / 2; k++) { const f = (k * sr) / NFFT; pc[k] = f < 100 || f > 2200 ? -1 : ((Math.round(12 * Math.log2(f / 440)) + 69) % 12 + 12) % 12; }
@@ -89,14 +103,15 @@ const mean = a => a.reduce((s, v) => s + v, 0) / (a.length || 1);
 /**
  * Abschnitte der Aufnahme finden: Takt-Merkmale (Chroma + Lautheit) → Selbstähnlichkeit →
  * Neuheitskurve (Schachbrett-Kern) → Grenzen → Gruppen gleicher Abschnitte → Namen.
+ * T (optional): Merkmale pro Takt aus der Mix-Analyse (Schlagzeug, Gitarren, Flächen …, je 0–1). Sie trennen Teile mit gleichen Akkorden,
+ * aber anderer Besetzung, etwa ein Intro ohne Drums von der Strophe.
  * Rückgabe: [{a, b, cl, label}] mit Zeiten in Sekunden, oder null bei zu kurzer Aufnahme.
  */
-export function structureOf(x, sr, bpm, bpb, start) {
+export function structureOf(x, sr, bpm, bpb, start = 0, T = null) {
   const bar = (60 / bpm) * bpb; if (!(bar > 0)) return null;
-  const w = Math.round(sr * 0.05), nw = Math.floor(x.length / w), db = new Float32Array(nw); let mx = -200;
-  for (let i = 0; i < nw; i++) { let s = 0; for (let j = 0; j < w; j += 4) { const v = x[i * w + j]; s += v * v; } db[i] = 10 * Math.log10(s / (w / 4) + 1e-10); if (db[i] > mx) mx = db[i]; }
-  let st = 0; while (st < nw && db[st] < mx - 35) st++;
-  const t0 = start != null && start >= 0 ? start : (st * w) / sr, nb = Math.floor((x.length / sr - t0) / bar); if (nb < 8) return null;
+  const t0 = start > 0 ? start : 0, nb = Math.floor((x.length / sr - t0) / bar); if (nb < 8) return null;
+  const tw = T && T.length >= nb ? 1 : 0, TW = (tw && T.w) || null, td = (p, q) => { if (!tw) return 0; let d = 0, n = 0; for (let k = 0; k < p.length; k++) { const w = TW ? TW[k] : 1; d += w * Math.abs(p[k] - q[k]); n += w; } return d / n; };
+  const tavg = (a, b) => { const f = new Array(tw ? T[0].length : 0).fill(0); for (let i = a; i < b; i++) for (let k = 0; k < f.length; k++) f[k] += T[i][k] / (b - a); return f; };
   const add = chromaKit(sr), C = [], E = [];
   for (let b = 0; b < nb; b++) {
     const ch = new Float64Array(12);
@@ -109,15 +124,15 @@ export function structureOf(x, sr, bpm, bpb, start) {
   const mc = Array.from({ length: 12 }, (_, k) => mean(C.map(c => c[k])));
   C.forEach((c, i) => { const d = c.map((v, k) => v - mc[k]), n = Math.hypot(...d) || 1; C[i] = d.map(v => v / n); });
   const S = Array.from({ length: nb }, () => new Float32Array(nb));
-  for (let i = 0; i < nb; i++) for (let j = i; j < nb; j++) { let d = 0; for (let k = 0; k < 12; k++) d += C[i][k] * C[j][k]; S[i][j] = S[j][i] = 0.75 * d + 0.25 * Math.max(0, 1 - Math.abs(E[i] - E[j]) / 12); }
+  for (let i = 0; i < nb; i++) for (let j = i; j < nb; j++) { let d = 0; for (let k = 0; k < 12; k++) d += C[i][k] * C[j][k]; const base = 0.75 * d + 0.25 * Math.max(0, 1 - Math.abs(E[i] - E[j]) / 12); S[i][j] = S[j][i] = tw ? 0.7 * base + 0.3 * (1 - 2 * td(T[i], T[j])) : base; }
   // Neuheit: Unterschied der mittleren Merkmale der K Takte davor und danach (Akkordfolge + Lautheit)
   const K = 4, nov = new Float32Array(nb + 3);
   const avg = (a, b) => { const f = new Array(12).fill(0); for (let i = a; i < b; i++) for (let k = 0; k < 12; k++) f[k] += C[i][k]; const n = Math.hypot(...f) || 1; return f.map(v => v / n); };
-  for (let i = K; i <= nb - K; i++) { const p = avg(i - K, i), q = avg(i, i + K); let d = 0; for (let k = 0; k < 12; k++) d += p[k] * q[k]; nov[i] = 1 - d + 0.5 * Math.min(1, Math.abs(mean(E.slice(i - K, i)) - mean(E.slice(i, i + K))) / 6); }
+  for (let i = K; i <= nb - K; i++) { const p = avg(i - K, i), q = avg(i, i + K); let d = 0; for (let k = 0; k < 12; k++) d += p[k] * q[k]; nov[i] = 1 - d + 0.5 * Math.min(1, Math.abs(mean(E.slice(i - K, i)) - mean(E.slice(i, i + K))) / 6) + (tw ? 1.5 * td(tavg(i - K, i), tavg(i, i + K)) : 0); }
   // Spitzen der Neuheitskurve: lokale Maxima mit genug Prominenz (Höhe über dem höheren der beiden Täler)
   const inner = Array.from(nov.slice(K, nb - K + 1)).sort((a, b) => a - b), med = inner[Math.floor(inner.length / 2)] || 0, top = inner[inner.length - 1] || 0, cand = [];
   for (let i = K; i <= nb - K; i++) {
-    if (!(nov[i] >= nov[i - 1] && nov[i] > nov[i + 1]) || nov[i] <= 1.1 * med || nov[i] <= 0.05 * top) continue;
+    if (!(nov[i] >= nov[i - 1] && nov[i] > nov[i + 1]) || nov[i] <= med || nov[i] <= 0.05 * top) continue;
     let l = Infinity, r = Infinity; // kein Tal auf einer Seite (Rand) → nur die andere Seite zählt
     for (let j = i - 1; j >= K && nov[j] <= nov[i]; j--) l = Math.min(l, nov[j]);
     for (let j = i + 1; j <= nb - K && nov[j] <= nov[i]; j++) r = Math.min(r, nov[j]);
@@ -130,8 +145,8 @@ export function structureOf(x, sr, bpm, bpb, start) {
   for (let i = 0; i < edges.length - 1; i++) segs.push({ a: edges[i], b: edges[i + 1] });
   segs.forEach(g => { g.e = mean(E.slice(g.a, g.b)); });
   // Ähnlichkeit zweier Abschnitte: Takt für Takt verglichen (gleiche Akkordfolge) + mittlere Klangfarbe
-  segs.forEach(g => { g.f = avg(g.a, g.b); });
-  const sim = (p, q) => { const L = Math.min(p.b - p.a, q.b - q.a); let s = 0; for (let k = 0; k < L; k++) s += S[p.a + k][q.a + k]; let d = 0; for (let k = 0; k < 12; k++) d += p.f[k] * q.f[k]; return 0.5 * (s / L) + 0.5 * (0.75 * d + 0.25 * Math.max(0, 1 - Math.abs(p.e - q.e) / 12)); };
+  segs.forEach(g => { g.f = avg(g.a, g.b); g.t = tw ? tavg(g.a, g.b) : null; });
+  const sim = (p, q) => { const L = Math.min(p.b - p.a, q.b - q.a); let s = 0; for (let k = 0; k < L; k++) s += S[p.a + k][q.a + k]; let d = 0; for (let k = 0; k < 12; k++) d += p.f[k] * q.f[k]; const m = 0.75 * d + 0.25 * Math.max(0, 1 - Math.abs(p.e - q.e) / 12); return 0.5 * (s / L) + 0.5 * (tw ? 0.7 * m + 0.3 * (1 - 2 * td(p.t, q.t)) : m); };
   const pairs = []; for (let i = 0; i < segs.length; i++) for (let j = i + 1; j < segs.length; j++) pairs.push(sim(segs[i], segs[j]));
   // Schwelle in der größten Lücke der Ähnlichkeitswerte (zwischen „gleich“ und „anders“)
   const sv = pairs.filter(v => v > 0.4).sort((a, b) => b - a); let thr = 0.85, gap = 0;
@@ -192,29 +207,7 @@ export function alignSections(text, segs) {
   return map;
 }
 
-/* ---------- Takt-Raster und Wellenform ---------- */
-/** Erster Klang: Sekunde, ab der die Aufnahme nicht mehr still ist (35 dB unter dem Maximum). */
-function firstSound(x, sr) {
-  const w = Math.round(sr * 0.01), n = Math.floor(x.length / w), db = new Float32Array(n); let mx = -200;
-  for (let i = 0; i < n; i++) { let s = 0; for (let j = 0; j < w; j += 2) { const v = x[i * w + j]; s += v * v; } db[i] = 10 * Math.log10(s / (w / 2) + 1e-10); if (db[i] > mx) mx = db[i]; }
-  let i = 0; while (i < n && db[i] < mx - 35) i++; return (i * w) / sr;
-}
-/**
- * Takt 1: Sekunde des ersten Taktanfangs. Die Phase der Schläge kommt aus der Onset-Hüllkurve (wo die Schläge am stärksten zusammenfallen),
- * Takt 1 ist der erste Schlag ab dem ersten Klang. Ein Auftakt wird so nicht erkannt; in der App lässt sich Takt 1 von Hand setzen.
- */
-export function downbeatOf(x, sr, bpm) {
-  const P = 60 / bpm; if (!(P > 0)) return 0;
-  const { o3, fps, N } = onsets(x, sr), first = firstSound(x, sr); if (!N) return first;
-  const steps = Math.max(1, Math.round(P * fps)); let best = 0, bs = -1;
-  for (let k = 0; k < steps; k++) {
-    let s = 0; for (let t = k; t < N; t += P * fps) { const i = Math.round(t); s += Math.max(o3[i] || 0, o3[i - 1] || 0, o3[i + 1] || 0); }
-    if (s > bs) { bs = s; best = k / fps; }
-  }
-  // erster Schlag ab dem ersten Klang (die Phase kann knapp unter einem Schlag liegen, dann zählt auch der Schlag davor)
-  const n = Math.ceil((first - best - 0.06) / P);
-  return +Math.max(0, best + n * P).toFixed(3);
-}
+/* ---------- Wellenform ---------- */
 /** Wellenform: n Spitzenwerte zwischen 0 und 1 (je Abschnitt höchstens 256 Stichproben, damit es auch bei langen Dateien schnell bleibt). */
 export function peaksOf(x, n) {
   const out = new Float32Array(n), step = x.length / n; let mx = 0;
@@ -225,20 +218,4 @@ export function peaksOf(x, n) {
   }
   if (mx > 0) for (let b = 0; b < n; b++) out[b] /= mx;
   return out;
-}
-/**
- * Alles auf einmal, für den Worker: Tempo, Takt 1, Tonart, Energie, Form, Wellenform.
- * step(name) meldet den Fortschritt: tempo, grid, key, energy, form, wave.
- */
-export function analyzeAll(x, sr, bpb = 4, step = () => {}) {
-  step('tempo'); const bpm = Math.round(tempoOf(x, sr));
-  step('grid'); const t0 = bpm ? downbeatOf(x, sr, bpm) : 0;
-  step('key'); const k = keyOf(x, sr);
-  step('energy'); const en = energyOf(x, sr, 96);
-  step('form'); let struct = null; try { struct = bpm ? structureOf(x, sr, bpm, bpb, t0) : null; } catch (err) { struct = null; }
-  step('wave'); const dur = x.length / sr;
-  return {
-    dur, bpm, t0, keyName: k.name, mode: k.mode, alt: k.alt, conf: k.conf, energy: en.v, loud: en.loud, range: en.range, segs: en.segs,
-    feeling: feelingOf(bpm, k.mode, en.range), struct, peaks: Array.from(peaksOf(x, 600), v => Math.round(v * 100)), detail: peaksOf(x, Math.min(48000, Math.ceil(dur * 60))),
-  };
 }

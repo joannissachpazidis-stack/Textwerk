@@ -1,9 +1,11 @@
 // Song-Zeitplan: Takt-Raster, Text ↔ Demo, Zeilenzeiten, Einschätzung der Demo – reine Funktionen, kein DOM.
 import { BPB } from './text.js';
 import { alignSections, numbered } from './audio.js';
+import { describe, overview, FEEL } from './mix.js';
 
 const INSTR_L = new Set(['Intro', 'Outro', 'Solo']);
 const mean = a => (a.length ? a.reduce((s, v) => s + v, 0) / a.length : 0);
+const fmtT = t => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
 
 /* ---------- Namen ---------- */
 // Intern heißen die Demo-Abschnitte wie in LABELS (Strophe, Refrain …), angezeigt wird in der Sprache des Songs
@@ -122,14 +124,24 @@ export function assess(audio, o = {}) {
   const bpm = +audio.bpm || 0, minor = audio.mode === 'Moll', range = +audio.range || 0, dur = +audio.dur || 0, S = audio.struct || [];
   const g = gridOf(bpm, audio.t0, o.meter), ch = S.filter(s => s.label === 'Refrain').length, half = bpm >= 130 ? Math.round(bpm / 2) : 0;
   const inT = (lo, hi) => bpm >= lo && bpm <= hi;
+  // Was im Mix passiert (Schlagzeug, Gitarren, Flächen …), nur wenn das Raster der Analyse zum Tempo passt
+  const D = audio.mix ? describe(audio.mix, S, bpm, g.bpb) : [], n = D.length || 1, has = f => D.filter(f).length / n;
+  const gt = has(d => d.lay.gt >= 3), pads = has(d => d.lay.pd >= 4), drums = has(d => d.feel !== 'none');
+  const feelIn = (f, lbl) => D.some(d => d.feel === f && (!lbl || S[d.j].label === lbl)), bd = D.some(d => d.breakdown || S[d.j].label === 'Breakdown');
+  const trapBeat = D.some(d => d.tags.includes('Hi-Hats in 16teln') && d.tags.includes('Sub/808')), low = audio.tune && audio.tune.midi <= 33;
+  const m = D.length ? 1 : 0, gtr = gt >= 0.5 ? 1 : 0;
   const score = {
-    'Modern Metalcore': (inT(110, 180) ? 2 : 0) + (minor ? 1.5 : 0) + (range >= 7 ? 2 : range >= 5 ? 1 : 0) + (ch >= 2 ? 1 : 0) + 0.5,
-    Metalcore: (inT(120, 190) ? 2 : 0) + (minor ? 1 : 0) + (range >= 4 && range < 9 ? 1 : 0) + (ch >= 2 ? 0.5 : 0),
-    Hardcore: (inT(140, 210) ? 2 : inT(85, 110) ? 1 : 0) + (range < 6 ? 1.5 : 0) + (dur && dur < 170 ? 1 : 0) + (ch < 2 ? 0.5 : 0),
-    Deathcore: (bpm >= 170 || inT(55, 90) ? 1.5 : 0) + (minor ? 1 : 0) + (range < 7 ? 1 : 0),
-    Trap: (inT(130, 170) ? 1.5 : 0) + (range < 6 ? 0.5 : 0) + (ch >= 2 ? 0.5 : 0),
-    Rap: (inT(80, 100) ? 2 : 0) + (range < 6 ? 0.5 : 0),
-    Pop: (inT(90, 130) ? 1.5 : 0) + (!minor ? 2 : 0) + (range >= 4 && range <= 8 ? 0.5 : 0) + (ch >= 2 ? 1 : 0),
+    'Modern Metalcore': (inT(110, 180) ? 2 : 0) + (minor ? 1.5 : 0) + (range >= 7 ? 2 : range >= 5 ? 1 : 0) + (ch >= 2 ? 1 : 0) + 0.5
+      + m * (gtr * (1.5 + (feelIn('half', 'Refrain') ? 1 : 0) + (pads > 0 ? 0.5 : 0)) + (bd ? 1 : 0) - (gt < 0.2 ? 3 : 0)),
+    Metalcore: (inT(120, 190) ? 2 : 0) + (minor ? 1 : 0) + (range >= 4 && range < 9 ? 1 : 0) + (ch >= 2 ? 0.5 : 0)
+      + m * (1.5 * gtr + (feelIn('straight') || feelIn('double') ? 1 : 0) + (bd ? 0.5 : 0) - (gt < 0.2 ? 3 : 0)),
+    Hardcore: (inT(140, 210) ? 2 : inT(85, 110) ? 1 : 0) + (range < 6 ? 1.5 : 0) + (dur && dur < 170 ? 1 : 0) + (ch < 2 ? 0.5 : 0)
+      + m * (gtr + (feelIn('double') ? 1 : 0) + (bd ? 0.5 : 0) - (gt < 0.2 ? 3 : 0)),
+    Deathcore: (bpm >= 170 || inT(55, 90) ? 1.5 : 0) + (minor ? 1 : 0) + (range < 7 ? 1 : 0)
+      + m * (gtr + (feelIn('blast') ? 2 : 0) + (low ? 1 : 0) + (bd ? 0.5 : 0) - (gt < 0.2 ? 3 : 0)),
+    Trap: (inT(130, 170) ? 1.5 : 0) + (range < 6 ? 0.5 : 0) + (ch >= 2 ? 0.5 : 0) + m * ((trapBeat ? 2.5 : 0) - (gtr ? 1 : 0)),
+    Rap: (inT(80, 100) ? 2 : 0) + (range < 6 ? 0.5 : 0) + m * ((drums >= 0.6 && gt < 0.2 ? 1.5 : 0) + (trapBeat ? 1 : 0)),
+    Pop: (inT(90, 130) ? 1.5 : 0) + (!minor ? 2 : 0) + (range >= 4 && range <= 8 ? 0.5 : 0) + (ch >= 2 ? 1 : 0) + m * ((gt < 0.2 && pads > 0 ? 1.5 : 0) - (gtr ? 1 : 0)),
   };
   const top = Math.max(...Object.values(score)) || 1;
   const genres = GENRES.map(n => ({ n, p: Math.round((100 * score[n]) / top) })).sort((a, b) => b.p - a.p).slice(0, 3);
@@ -142,17 +154,26 @@ export function assess(audio, o = {}) {
     range >= 9 ? `Dynamik ${range} dB: große Sprünge zwischen leisen und lauten Teilen, Raum für breite Refrains und einen harten Breakdown.` : range >= 5 ? `Dynamik ${range} dB: deutliche Steigerungen zwischen den Teilen.` : `Dynamik ${range} dB: fast durchgehend Druck, wenig Atempausen. Kontrast muss dann der Text liefern: Dichte, Stimme, Pausen.`,
   ];
   if (S.length) notes.push(`Form: ${S.length} Abschnitte${ch ? `, Refrain ${ch}×` : ', kein wiederkehrender Refrain erkannt'}. Die Namen sind geschätzt und lassen sich korrigieren.`);
+  if (D.length) {
+    notes.push(...overview(D, audio.mix, audio.tune));
+    const cf = [...new Set(D.filter(d => S[d.j].label === 'Refrain' && d.feel !== 'none').map(d => FEEL[d.feel]))];
+    if (cf.length === 1 && cf[0] === 'Half-Time') notes.push(gtr ? 'Refrain im Half-Time: viel Platz für lange Clean-Töne, darunter ein Scream-Layer macht ihn breit.' : 'Refrain im Half-Time: viel Platz für lange Töne.');
+    const B = D.filter(d => d.breakdown || S[d.j].label === 'Breakdown'); if (B.length) notes.push(`Breakdown${B.length > 1 ? 's' : ''} ab ${B.map(d => fmtT(S[d.j].a)).join(', ')}: Platz für kurze, harte Callouts auf den Chugs.`);
+    const fast = D.filter(d => d.feel === 'blast' || d.feel === 'double'); if (fast.length) notes.push(`${fast.map(d => FEEL[d.feel]).filter((v, i, a) => a.indexOf(v) === i).join(' und ')} in ${fast.length} Abschnitt${fast.length > 1 ? 'en' : ''}: dort eher Shouts oder schneller Rap als lange Töne.`);
+  }
   const names = segNames(S, o.lang), per = +o.bars || 2, beats = g.bpb * per, E = audio.energy || [];
   const eOf = s => { const n = E.length; if (!n || !dur) return 0; const a = Math.floor((s.a / dur) * n), b = Math.max(a + 1, Math.ceil((s.b / dur) * n)); return mean(E.slice(a, b)); };
   const chE = mean(S.filter(s => s.label === 'Refrain').map(eOf)) || Math.max(0, ...S.map(eOf));
   const gs = o.genres || [], rapish = gs.some(x => /Rap|Trap/.test(x)) && !gs.some(x => /core/.test(x));
   const plan = S.map((s, j) => {
-    const bars = barsIn(s.a, s.b, g), e = eOf(s), loud = chE > 0 && e >= chE * 0.95;
+    const bars = barsIn(s.a, s.b, g), e = eOf(s), loud = chE > 0 && e >= chE * 0.95, d = D[j];
+    // schnelle Drums (Blast, Double-Time) und Breakdowns tragen kurze Shouts, ein Teil ohne Drums und Gitarren eher Clean
+    const hard = d && (d.feel === 'blast' || d.feel === 'double' || d.breakdown), soft = d && d.feel === 'none' && d.lay.gt < 3;
     let kind = INSTR_L.has(s.label) ? '' : /Refrain|Post-Chorus/.test(s.label) ? 'chorus' : s.label === 'Breakdown' ? 'shout'
-      : s.label === 'Strophe' || s.label === 'Teil' ? (rapish ? 'rap' : loud ? 'shout' : 'clean') : s.label === 'Bridge' && loud ? 'shout' : 'clean';
+      : s.label === 'Strophe' || s.label === 'Teil' ? (rapish ? 'rap' : soft ? 'clean' : hard || loud ? 'shout' : 'clean') : s.label === 'Bridge' && (loud || hard) && !soft ? 'shout' : 'clean';
     if (kind === 'chorus' && o.voice === 'shout') kind = 'shout';
     const voice = kind === 'chorus' ? VOICES[o.voice] || VOICES.layer : kind === 'shout' ? 'Shout' : kind === 'rap' ? 'Rap' : kind ? 'Clean' : 'instrumental';
-    return { j, name: names[j], a: s.a, b: s.b, bars, kind, voice, lines: kind ? Math.max(1, Math.round(bars / per)) : 0, syl: kind ? aimOf(kind, beats) : null };
+    return { j, name: names[j], a: s.a, b: s.b, bars, kind, voice, lines: kind ? Math.max(1, Math.round(bars / per)) : 0, syl: kind ? aimOf(kind, beats) : null, tags: d ? d.tags.slice(0, 3) : [] };
   });
-  return { genres, feel, notes, plan, half };
+  return { genres, feel, notes, plan, half, mix: D };
 }
