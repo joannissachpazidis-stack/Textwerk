@@ -842,6 +842,51 @@ export function analyze(text, lang, bpm, meter, bars) {
   };
 }
 
+/* ---------- Vorschläge am Cursor ---------- */
+const HEAD = /^\[.+\]$/;
+/**
+ * Wo geschrieben wird, wenn der Cursor in Zeile li steht (Zeilen des Textfelds ab 0).
+ * write: neue Zeile, die Zeile at ersetzt (ins false, leere Zeile) oder dort eingefügt wird (ins true, unter einer leeren Überschrift);
+ *        n-te Zeile im Abschnitt, dessen Überschrift in Zeile hl steht (-1: Text ganz ohne Überschriften)
+ * line:  Cursor auf einer Zeile mit Text (oder ihrem Scream-Layer darunter); at: wo die nächste Zeile hinkommt
+ * gap:   leere Zeile zwischen zwei Abschnitten, die keinem gehört; none: sonst (Überschrift mit Text, reine Ad-lib-Zeile)
+ */
+export function writeSpot(text, li, lang) {
+  const L = String(text || '').replace(/\r/g, '').split('\n'); li = Math.max(0, Math.min(L.length - 1, li)); const t = L[li].trim();
+  const secs = parse(L.join('\n'), lang), heads = secs.some(s => s.hl >= 0);
+  const find = (S, x) => S.find(s => s.lines.some(l => l.li === x || l.lli === x));
+  const own = find(secs, li);
+  if (own) { const l = own.lines.find(x => x.li === li || x.lli === li); return { kind: 'line', li: l.li, hl: own.hl, name: own.name, n: own.lines.indexOf(l), at: (l.lli >= 0 ? l.lli : l.li) + 1, ins: true }; }
+  if (HEAD.test(t)) { const s = secs.find(q => q.hl === li); return s && !s.lines.length ? { kind: 'write', at: li + 1, ins: true, hl: li, name: s.name, n: 0 } : { kind: 'none' }; }
+  if (t) return { kind: 'none' };
+  const L2 = L.slice(); L2[li] = 'la la la'; const s2 = find(parse(L2.join('\n'), lang), li);
+  if (!s2 || (s2.hl < 0 && heads)) return { kind: 'gap' };
+  return { kind: 'write', at: li, ins: false, hl: s2.hl, name: s2.name, n: s2.lines.findIndex(l => l.li === li) };
+}
+/**
+ * Zeilen einsetzen, wo geschrieben wird (spot aus writeSpot, add: neue Zeilen). Danach steht der Cursor auf einer leeren Zeile
+ * für die nächste, außer es folgt schon Text. → {lines, caret} (caret: Zeilennummer für den Cursor, am Zeilenende)
+ */
+export function placeLines(text, spot, add) {
+  const L = String(text || '').replace(/\r/g, '').split('\n');
+  if (spot.ins) L.splice(spot.at, 0, ...add); else L.splice(spot.at, 1, ...add);
+  const last = spot.at + add.length - 1, nx = last + 1;
+  if (L[nx] === undefined || HEAD.test(L[nx].trim())) L.splice(nx, 0, '');
+  return { lines: L, caret: L[nx].trim() ? last : nx };
+}
+/** Vorschläge aus einer Coach-Antwort im Format „1) Zeile || Richtung“: [{t, ly, why}]; ein Scream-Layer (GROSSBUCHSTABEN) am Ende wird abgetrennt. */
+export function nextLines(answer, max = 3) {
+  const out = [], unq = x => x.replace(/\*\*/g, '').replace(/^[„“"»«‚']+|[“”"«»‘']+$/g, '').trim();
+  for (const raw of String(answer || '').split('\n')) {
+    const m = raw.trim().match(/^(?:[-*•]\s*)?(\d)[.)]\s*(.+)$/); if (!m) continue;
+    const parts = m[2].split(/\s*(?:\|\||‖|\s\|\s)\s*/); let t = unq(parts[0]).replace(/\s*\(\d+\s*(?:S\.?|Silben|syl\w*)?\)\s*$/i, ''), ly = '';
+    const lm = t.match(/\s*\(([^()]+)\)\s*$/); if (lm && isCaps(lm[1])) { ly = lm[1].trim(); t = t.slice(0, lm.index); }
+    t = unq(t); if (t.length < 2 || t.length > 140 || !/\p{L}/u.test(t) || out.some(x => x.t === t)) continue;
+    out.push({ t, ly, why: unq(parts[1] || '').slice(0, 40) });
+  }
+  return out.slice(0, max);
+}
+
 /* ---------- Varianten & Versionen ---------- */
 /** Liedzeilen aus einer Coach-Antwort herausziehen (Zeilen mit Silbenzahl in Klammern). */
 export function coachLines(t) {

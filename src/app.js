@@ -1,8 +1,8 @@
 // Textwerk – Oberfläche, Speicher, Coach. Reine Analyse steckt in text.js, audio.js, mix.js und song.js.
-import { BPB, CL, INSTR, VCAT, STYLES, STYLE_IDS, REFS, SECTIONS, SCENE, styleOf, voiceOf, analyze, mkLine, klangLine, lexLine, coachLines, lineDiff, songCheck, ownRhymes, nextTarget } from './text.js';
+import { BPB, CL, INSTR, VCAT, STYLES, STYLE_IDS, REFS, SECTIONS, SCENE, styleOf, voiceOf, analyze, mkLine, klangLine, lexLine, coachLines, lineDiff, songCheck, ownRhymes, nextTarget, writeSpot, placeLines, nextLines } from './text.js';
 import { peaksOf, feelingOf, LABELS } from './audio.js';
 import { analyzeAll, describe, sentence, overview, chordName, FEEL } from './mix.js';
-import { gridOf, posAt, barsIn, snapTo, timeline, placesOf, occurrences, mapSegs, assess, aimOf, aimKind, skeletonOf, segNames, showLabel, FEELS, GENRES, VOICES, PERSP } from './song.js';
+import { gridOf, posAt, barsIn, moveEdge, nudgeSeg, splitSeg, mergeSeg, edgeNear, timeline, placesOf, occurrences, mapSegs, assess, aimOf, aimKind, skeletonOf, segNames, showLabel, FEELS, GENRES, VOICES, PERSP } from './song.js';
 import { createDeck, segColor } from './deck.js';
 
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
@@ -63,6 +63,7 @@ function loadSong(id) {
   if (!s.audio) step = 'demo';
   if (s.audio && s.audio.t0) s.audio.t0 = 0; // Takt 1 = Anfang der Datei (so wird aus Logic gebounct)
   renderHead(); renderLib(); runAnalysis(true); renderRadar(); renderDemo(); attachDemo(); renderAnswers(); renderVersions(); renderIdeaActs(); showImp(); lsSave();
+  if (nxReq) nxReq.ctrl.abort(); renderNx();
 }
 
 /* ---------- Kopf: Titel, Song-Pills, Stil-Mischung ---------- */
@@ -170,6 +171,7 @@ function caretLine() { const ta = $('#lyrics'); return ta.value.slice(0, ta.sele
 function onCaret() {
   const li = caretLine(); if (li === caretLi) return; caretLi = li; radarX = '';
   $$('#bd .bl.cur').forEach(x => x.classList.remove('cur')); $('#bd').children[li]?.classList.add('cur'); renderRadar(); if (tl) deck.setCaret(caretPlace());
+  nxSoon(false);
 }
 ['keyup', 'click', 'focus', 'select'].forEach(ev => $('#lyrics').addEventListener(ev, onCaret));
 document.addEventListener('selectionchange', () => { if (document.activeElement === $('#lyrics')) onCaret(); });
@@ -198,8 +200,8 @@ const LOOPI = '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M1
 // Taktnummer zur Zeit; vor Takt 1 (Auftakt, Intro-Rauschen) zählt Takt 1
 const barNo = t => Math.max(1, posAt(t + 0.01, tl.g).bar);
 function renderRadar() {
-  const el = $('#radar'), li = caretLi, l = A.flat.find(x => x.li === li), h = A.secs.find(x => x.hl === li);
-  const plus = `<button type="button" class="btn sm" data-rx="ins" aria-expanded="${radarX === 'ins'}">+ Abschnitt</button>`;
+  const el = $('#rdIn'), li = caretLi, l = A.flat.find(x => x.li === li), h = A.secs.find(x => x.hl === li);
+  const plus = `${sampleFn ? `<button type="button" class="btn sm" data-rx="nx" aria-pressed="${nxOn === true}" aria-label="Vorschläge vom Coach am Cursor ${nxOn === true ? 'ausblenden' : 'einblenden'}">Vorschläge</button>` : ''}<button type="button" class="btn sm" data-rx="ins" aria-expanded="${radarX === 'ins'}">+ Abschnitt</button>`;
   let main = '', word = '', layerBtn = '', loopBtn = '';
   if (li < 0) main = `<p>${A.flat.length ? 'Tipp in eine Zeile: Hier stehen dann Silben, Reim und was die nächste Zeile braucht.' : 'Schreib los. Ein Abschnitt beginnt mit einer Zeile wie [Verse 1]. Scream gleichzeitig zur Zeile: (GROSSBUCHSTABEN IN KLAMMERN) darunter. Nur geschrien: GROSSBUCHSTABEN.'}</p>${plus}`;
   else if (l) {
@@ -245,6 +247,7 @@ $('#radar').addEventListener('click', e => {
   if (ins) { insertSection(ins.dataset.ins); radarX = ''; renderRadar(); return; }
   if (!r) return; const k = r.dataset.rx, l = A.flat.find(x => x.li === caretLi);
   if (k === 'ins' || k === 'rh') { radarX = radarX === k ? '' : k; renderRadar(); return; }
+  if (k === 'nx') { nxSet(nxOn !== true); return; }
   if (k === 'sty') { const h = A.secs.find(x => x.hl === caretLi); if (h) cycleStyle(h.name); renderRadar(); return; }
   if (k === 'var' && l) { selLine = l.i; renderFlow(); setTab('flow'); requestAnimationFrame(() => document.querySelector(`.ln[data-i="${l.i}"]`)?.scrollIntoView({ block: 'center' })); return; }
   if (k === 'layer' && l) { setLine(l.li + 1, `(${l.text.replace(/\([^)]*\)/g, '').replace(/\s+/g, ' ').trim().toLocaleUpperCase(lang() === 'de' ? 'de-DE' : 'en-US')})`, l.li); return; }
@@ -268,6 +271,161 @@ function insertSection(name) {
   const rest = v.slice(p), nl = rest.startsWith('\n'), ins = (pre && !pre.endsWith('\n\n') ? (pre.endsWith('\n') ? '\n' : '\n\n') : '') + `[${label}]` + (nl ? '' : '\n');
   ta.value = pre + ins + rest; const c = p + ins.length + (nl ? 1 : 0); ta.setSelectionRange(c, c); ta.dispatchEvent(new Event('input')); onCaret();
 }
+
+/* ---------- Vorschläge am Cursor: wie der Text an dieser Stelle anfängt oder weitergeht ---------- */
+// Handy: im Zeilen-Radar über dem Text. Desktop: rechts neben dem Text über den Werkzeugen.
+// Automatisch auf einer leeren Zeile und kurz nach dem Tippen am Ende der letzten Zeile eines Abschnitts, sonst auf Tipp.
+// nxOn: true = an, false = aus, null = noch nicht gefragt (der erste Abruf kommt dann aus einem Klick).
+let nxOn = null, nxT = 0, nxReq = null, nxLast = 0, nxPause = 0, nxTask = 'w', nxAt = '', nxPid = '';
+const nxCache = new Map();
+try { const v = localStorage.getItem('textwerk.nx'); nxOn = v === 'on' ? true : v === 'off' ? false : null; } catch (e) { nxOn = null; }
+const nxHash = t => { let h = 5381; for (let i = 0; i < t.length; i++) h = ((h * 33) ^ t.charCodeAt(i)) >>> 0; return h.toString(36); };
+function mountNx() { const el = $('#nx'); if (mq.matches) { if (el.previousElementSibling !== $('#dock')) $('#dock').after(el); } else if (el.parentNode !== $('#radar')) $('#radar').append(el); }
+function nxSet(on) { nxOn = on; try { localStorage.setItem('textwerk.nx', on ? 'on' : 'off'); } catch (e) { /* egal */ } if (!on && nxReq) nxReq.ctrl.abort(); renderRadar(); renderNx(); if (on) nxSoon(false, true); }
+// Die Stelle am Cursor mit Abschnitt und Zeile aus der Analyse
+function nxPlace() {
+  const ta = $('#lyrics'), sp = writeSpot(ta.value, caretLine(), lang()); if (sp.kind !== 'write' && sp.kind !== 'line') return sp;
+  const sec = (sp.hl >= 0 ? A.secs.find(q => q.hl === sp.hl) : A.secs.find(q => q.hl < 0 && q.name === sp.name)) || { name: sp.name, type: 'Strophe', lines: [], hl: -1, fresh: true };
+  if (sp.kind === 'line') { const l = A.flat.find(x => x.li === sp.li); if (!l) return { kind: 'none' }; const end = !ta.value.slice(ta.selectionEnd).split('\n')[0].trim(), last = sp.n === sec.lines.length - 1;
+    return { ...sp, sec, l, prev: l, auto: end && last && l.words.length >= 3 }; }
+  return { ...sp, sec, prev: sp.n > 0 ? sec.lines[sp.n - 1] || null : null, auto: true };
+}
+// Schlüssel: neue Zeile hinter demselben Text = derselbe Vorschlag, egal ob von der Zeile davor oder aus der leeren Zeile
+function nxKey(P, task) {
+  const L = $('#lyrics').value.split('\n');
+  return task === 'a' ? `${curId}|a|${P.l.li}|${nxHash(L.join('\n'))}` : `${curId}|w|${nxHash(L.slice(0, P.at).join('\n').replace(/\s+$/, ''))}|${P.sec.name}|${P.n + (P.kind === 'line' ? 1 : 0)}`;
+}
+// Stil des Abschnitts: erkannt, von Hand, aus der Überschrift, aus dem Setting und dem Textplan der Demo
+function nxStyle(sec) {
+  const y = R.secs.find(x => x.sec === sec); if (y) return y.id; const s = cur(), v = (s.brief || {}).voice || 'layer';
+  if (s.styles && STYLES[s.styles[sec.name]]) return s.styles[sec.name];
+  if (/\brap\b/i.test(sec.name)) return 'rap'; if (/scream|shout/i.test(sec.name) && !/clean/i.test(sec.name)) return 'shout'; if (/layer|dual|gleichzeitig|clean ?\+/i.test(sec.name)) return 'mix';
+  if (/Refrain|Post-Chorus/.test(sec.type)) return v === 'clean' ? 'sung' : v === 'shout' ? 'shout' : 'mix';
+  if (sec.type === 'Breakdown') return 'shout';
+  const g = tl && tl.segs.find(q => q.occ && q.occ.sec === sec), a = s.audio;
+  if (g && a) { const pl = assess(a, { meter: s.meter, bars: s.bars, voice: v, lang: lang() }).plan[g.j]; if (pl && pl.kind) return pl.kind === 'rap' ? 'rap' : pl.kind === 'shout' ? 'shout' : pl.kind === 'chorus' ? 'mix' : 'sung'; }
+  return 'sung';
+}
+// Ziel für die Zeile: Silben aus dem Platz in der Demo, Parallelzeile, Reim
+function nxAim(P, task) {
+  const s = cur(), sid = nxStyle(P.sec), beats = (BPB[s.meter] || 4) * (+s.bars || 2), syl = +s.bpm ? aimOf(aimKind(sid, P.sec.type), beats) : null;
+  if (task === 'a') { const p = partnerOf(P.l); return { sid, syl: [Math.max(1, P.l.syl - 1), P.l.syl + 1], word: p ? p.end : '', ref: P.l.ref }; }
+  const t = P.prev ? nextTarget(A, P.prev.i) : null;
+  return { sid, syl, word: t && t.word, ref: t && t.from ? t.syl : null, from: t && t.from, avg: t && !t.from ? t.syl : null, done: t && t.done };
+}
+const NXV = {
+  sung: 'clean gesungen: gebunden singbar, eher wenige Silben, auf der letzten betonten Silbe ein offener Vokal (go, night, stay, far), den man halten kann',
+  mix: 'Clean + Scream gleichzeitig wie im Modern Metalcore: die Zeile wird clean gesungen, mit offenem Vokal auf dem langen Ton; wo es trägt, läuft ein Scream mit: häng ihn als (GROSSBUCHSTABEN) ans Ende der Zeile, höchstens so viele Silben wie die Zeile, nicht bei jedem Vorschlag',
+  shout: 'nur geschrien: kurz, harte Konsonanten auf den Schlägen, zitierbar, die ganze Zeile in GROSSBUCHSTABEN',
+  rap: 'gerappt: dicht, Binnenreime oder Mehrsilber, ein Bild oder eine Pointe pro Zeile',
+};
+function nxPrompt(P, task, avoid) {
+  const s = cur(), br = s.brief || {}, a = s.audio, m = nxAim(P, task), L = $('#lyrics').value.split('\n'), en = lang() === 'en', sec = P.sec;
+  const M = L.slice(); if (task === 'a') M[P.l.li] = `${M[P.l.li]}   ⟵ DIESE ZEILE`; else if (P.ins || P.kind === 'line') M.splice(P.at, 0, '⟨HIER⟩'); else M[P.at] = '⟨HIER⟩';
+  let o = `Du bist Co-Writer in einer Songwriting-App. Der Songwriter schreibt gerade an einer Stelle seines Songs und will 3 Vorschläge, wie der Text dort ${task === 'a' ? 'anders klingen kann' : P.n === 0 ? 'anfängt' : 'weitergeht'}. Schreib in der Sprache des Songs (${en ? 'Englisch' : 'Deutsch'}), in seiner Stimme und seiner Welt: knüpf an Bilder, Wörter, Perspektive und Zeitform an, die schon da sind. Erfinde keine neue Geschichte.\n\nMASSSTAB DER SZENE:\n${SCENE}\nOrientierung für Haltung und Technik: ${REFS}.\n\n${ANTI}\n\n`;
+  o += `SONG: „${s.title || 'Ohne Titel'}“${s.mood ? `, Thema: ${s.mood}` : ''}\n`;
+  if (br.feel && (br.feel.length || br.feelTxt || br.note || br.persp)) o += `SETTING: Feeling ${[...br.feel, br.feelTxt].filter(Boolean).join(', ') || 'offen'}; Perspektive ${PERSP[br.persp] || 'offen'}; Refrain ${VOICES[br.voice] || 'offen'}${br.note ? `; was der Song machen soll: ${br.note}` : ''}\n`;
+  if (+s.bpm) o += `TEMPO: ${s.bpm} BPM, ${s.meter || '4/4'}, ${+s.bars || 2} Takte pro Zeile\n`;
+  const g = tl && tl.segs.find(q => q.occ && q.occ.sec === sec);
+  if (g && a) { const D = describe(a.mix, a.struct, a.bpm, BPB[s.meter] || 4)[g.j], n = P.n + (P.kind === 'line' && task !== 'a' ? 1 : 0), per = (+s.bars || 2) * tl.g.bar, at = g.a + n * per;
+    o += `DEMO AN DIESER STELLE (Instrumental): ${g.name} ${fmt(g.a)}–${fmt(g.b)}, ${g.bars} Takte${D ? `: ${sentence(D)}` : ''}${at < g.b ? `. Die Zeile beginnt etwa bei ${fmt(at)}, Takt ${Math.floor(at / tl.g.bar) + 1}` : ''}\n`; }
+  if (br.ai) o += `EINSCHÄTZUNG DER DEMO (Auszug): ${br.ai.replace(/\s+/g, ' ').slice(0, 500)}\n`;
+  o += `ABSCHNITT: [${sec.fresh ? (en ? 'Verse 1' : 'Strophe 1') : sec.name}], Stimme: ${NXV[m.sid] || NXV.sung}\n`;
+  const ziel = [m.syl ? `${m.syl[0]}–${m.syl[1]} Silben` : '', m.ref ? `die Parallelzeile in ${m.from || 'der Vorlage'} hat ${m.ref} Silben, halte dich daran (±1), damit es auf dieselbe Melodie passt` : m.avg ? `die Zeilen davor haben im Schnitt ${m.avg} Silben` : '', m.word ? `Reim auf „${m.word}“ (gern unrein oder mehrsilbig)` : ''].filter(Boolean);
+  if (ziel.length) o += `ZIEL FÜR DIE ZEILE: ${ziel.join('; ')}\n`;
+  o += `\nTEXT BISHER (Überschriften in [ ], Zeilen in GROSSBUCHSTABEN = geschrien, (GROSSBUCHSTABEN) unter einer Zeile = Scream gleichzeitig, (klein) = Ad-lib):\n${M.join('\n').replace(/\n{3,}/g, '\n\n').trim() || '⟨HIER⟩'}\n`;
+  if ((s.ideas || '').trim()) o += `\nNOTIZEN DES SONGWRITERS (Auszug):\n${s.ideas.trim().slice(0, 600)}\n`;
+  if (avoid.length) o += `\nDiese Vorschläge gab es schon, bring andere: ${avoid.map(t => `„${t}“`).join(', ')}\n`;
+  const dirs = !A.flat.length ? '1) mitten in einer Szene (Ort, Uhrzeit, Handlung), 2) ein Satz, den jemand wörtlich sagt oder denkt, 3) ein starkes, konkretes Bild aus dem Thema des Songs'
+    : '1) führt das letzte Bild oder den Gedanken weiter, 2) ein konkretes Detail aus der Welt des Songs (Ort, Gegenstand, Uhrzeit, wörtlicher Satz), 3) ein Dreh: Kontrast, Perspektivwechsel oder Pointe';
+  o += '\nAUFGABE: ' + (task === 'a' ? `Schreib 3 Varianten der markierten Zeile „${P.l.text}“ (${sec.name}, Zeile ${P.n + 1}): gleiche Silbenzahl (±1), ähnliche Betonung${m.word ? `, der Reim auf „${m.word}“ bleibt` : ''}. Richtungen: ${dirs}.`
+    : P.n === 0 && !P.prev ? `Schreib 3 mögliche erste Zeilen für diesen Abschnitt an der Stelle ⟨HIER⟩.${/Refrain/.test(sec.type) ? ' Die erste Refrainzeile ist meist die Hook: kurz, zitierbar, mit dem Kernbild des Songs.' : !A.flat.length ? ' Steig mitten in einer Szene ein: ein Ort, eine Uhrzeit, eine Handlung, kein Vorspann.' : ''} Richtungen: ${dirs}.`
+    : `Schreib 3 mögliche nächste Zeilen an der Stelle ⟨HIER⟩ (${sec.name}, Zeile ${P.n + (P.kind === 'line' ? 2 : 1)}). Sie schließen inhaltlich und rhythmisch an „${P.prev ? P.prev.text : ''}“ an.${m.done ? ' Der Abschnitt ist schon so lang wie seine Vorlage; wenn er hier enden sollte, darf ein Vorschlag eine Schlusszeile sein.' : ''} Richtungen: ${dirs}.`);
+  o += '\n\nFORMAT: Antworte nur mit genau 3 Zeilen, ohne Einleitung, ohne Anführungszeichen, ohne Silbenzahl:\n1) <Liedzeile> || <Richtung in 1–3 Wörtern, deutsch>\n2) <Liedzeile> || <Richtung>\n3) <Liedzeile> || <Richtung>';
+  return o;
+}
+async function nxFetch(P, task, more = false) {
+  if (!sampleFn || !P || !P.sec) return; const key = nxKey(P, task), old = nxCache.get(key);
+  if (nxReq) nxReq.ctrl.abort();
+  const req = { key, task, ctrl: new AbortController(), items: [], busy: true, err: '' }; nxReq = req; nxLast = Date.now(); nxCache.set(key, req); renderNx();
+  try {
+    const r = await sampleFn(nxPrompt(P, task, more && old ? old.items.map(x => x.t) : []), { signal: req.ctrl.signal, cache: !more, onText: ({ text }) => { const it = nextLines(text); if (it.length !== req.items.length) { req.items = it; if (nxAt === key) renderNx(); } } });
+    req.items = nextLines(r.text || ''); if (!req.items.length) req.err = 'Diesmal kam nichts Brauchbares zurück. Tipp auf ↻ für neue Vorschläge.';
+  } catch (err) {
+    const c = err && err.code;
+    if (req.ctrl.signal.aborted) { if (!req.items.length) nxCache.delete(key); }
+    else if (c === 'not_granted') { sampleFn = null; nxCache.delete(key); $('#coachOff').hidden = false; renderRadar(); }
+    else if (c === 'rate_limited') { nxPause = Date.now() + 60000; req.err = 'Gerade zu viele Anfragen. In einer Minute geht es von selbst weiter, oder tipp dann auf ↻.'; }
+    else req.err = 'Das hat nicht geklappt. Tipp auf ↻, um es noch einmal zu versuchen.';
+  }
+  req.busy = false; delete req.ctrl; if (nxReq === req) nxReq = null;
+  while (nxCache.size > 40) nxCache.delete(nxCache.keys().next().value);
+  renderNx();
+}
+// Nach Cursor-Bewegung oder Tippen: Feld neu zeichnen, auf einer leeren Zeile gleich holen, am Zeilenende nach einer Denkpause
+function nxSoon(typed, now = false) {
+  clearTimeout(nxT);
+  nxT = setTimeout(() => {
+    renderNx(); const P = nxPlace();
+    if (!sampleFn || nxOn !== true || document.hidden || !(mq.matches || tab === 'write') || (!now && document.activeElement !== $('#lyrics'))) return;
+    if (!(P.kind === 'write' || (P.kind === 'line' && P.auto))) return;
+    const key = nxKey(P, 'w'); if (nxCache.has(key)) return;
+    const wait = Math.max(0, nxLast + 2000 - Date.now(), nxPause - Date.now()) + (now ? 0 : P.kind === 'line' ? 1800 : 350);
+    nxT = setTimeout(() => { const Q = nxPlace(); if ((Q.kind === 'write' || (Q.kind === 'line' && Q.auto)) && nxKey(Q, 'w') === key) nxFetch(Q, 'w'); }, wait);
+  }, typed ? 250 : 120);
+}
+function nxCard(it, i, aim) {
+  const ln = mkLine(it.t, -1, lang()), n = ln.syl, ok = !aim || (n >= aim[0] && n <= aim[1]), bad = lexLine(ln, lang()).marks.filter(m => m.w >= 1).map(m => m.t);
+  return `<button type="button" class="nx-c" data-nxu="${i}"><span class="nx-t">${esc(it.t)}</span>${it.ly ? `<span class="nx-ly">(${esc(it.ly)})</span>` : ''}<span class="nx-m"><b class="${ok ? 'ok' : 'warn'}">${n} Silben</b>${it.why ? ` · ${esc(it.why)}` : ''}${bad.length ? ` · <i>abgegriffen: ${esc(bad.slice(0, 2).join(', '))}</i>` : ''}</span></button>`;
+}
+function renderNx() {
+  const el = $('#nx'); if (!el) return; mountNx();
+  if (!sampleFn || nxOn === false) { el.hidden = true; nxAt = ''; return; }
+  el.hidden = false;
+  const x = `<button type="button" class="nx-i" data-nxa="off" aria-label="Vorschläge ausblenden"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>`;
+  if (nxOn === null) { nxAt = ''; el.innerHTML = `<div class="nx-h"><b>Vorschläge am Cursor</b>${x}</div><p class="nx-p">Der Coach schlägt drei Zeilen vor, wie der Text dort anfängt oder weitergeht, wo du gerade schreibst: passend zu deinem Text, dem Setting und der Demo an dieser Stelle. Ein Tipp setzt die Zeile ein.</p><div class="nx-a"><button type="button" class="btn sm pri" data-nxa="on">Einschalten</button></div>`; return; }
+  const P = nxPlace();
+  if (P.kind !== 'write' && P.kind !== 'line') { nxAt = ''; el.innerHTML = `<div class="nx-h"><b>Vorschläge</b><span>${P.kind === 'gap' ? 'zwischen zwei Abschnitten' : ''}</span>${x}</div><p class="nx-p">${P.kind === 'gap' ? 'Hier beginnt ein neuer Abschnitt. Erst eine Überschrift einfügen („+ Abschnitt“), dann kommen hier Vorschläge.' : 'Tipp in eine leere Zeile oder ans Ende einer Zeile, dann schlägt der Coach vor, wie es dort weitergeht.'}</p>`; return; }
+  const kW = nxKey(P, 'w'), kA = P.kind === 'line' ? nxKey(P, 'a') : '', place = P.kind === 'line' ? P.l.li + '|' + P.sec.name : P.at + '|' + P.sec.name;
+  if (nxPid !== place) { nxTask = 'w'; nxPid = place; }
+  const task = P.kind === 'line' && nxTask === 'a' && nxCache.has(kA) ? 'a' : 'w', key = task === 'a' ? kA : kW, e = nxCache.get(key), aim = nxAim(P, task);
+  nxAt = key;
+  const nm = P.sec.fresh ? 'Anfang' : P.sec.name, zl = task === 'a' ? `Zeile ${P.n + 1}, Varianten` : `Zeile ${P.n + (P.kind === 'line' ? 2 : 1)}`;
+  const hint = [aim.syl ? `${aim.syl[0]}–${aim.syl[1]} Silben` : '', aim.word ? `Reim auf „${aim.word}“` : ''].filter(Boolean).join(' · ');
+  const more = e && !e.busy ? `<button type="button" class="nx-i" data-nxa="more" aria-label="Andere Vorschläge"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 4v5h-5"/></svg></button>` : e && e.busy ? `<button type="button" class="nx-i" data-nxa="stop" aria-label="Stopp"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="1.5"/></svg></button>` : '';
+  let body;
+  if (e && e.items.length) body = `<div class="nx-l" role="list">${e.items.map((it, i) => nxCard(it, i, aim.syl)).join('')}${e.busy ? '<span class="nx-c ld" aria-hidden="true"></span>' : ''}</div>`;
+  else if (e && e.busy) body = `<div class="nx-l" aria-busy="true"><span class="nx-c ld"></span><span class="nx-c ld"></span><span class="nx-c ld"></span></div><p class="sr" role="status">Der Coach schreibt Vorschläge …</p>`;
+  else if (e && e.err) body = `<p class="nx-p">${esc(e.err)}</p>`;
+  else if (P.kind === 'write') body = `<div class="nx-a"><button type="button" class="btn sm" data-nxa="get">Vorschläge holen</button></div>`;
+  else body = '';
+  const acts = P.kind === 'line' ? `<div class="nx-a"><button type="button" class="btn sm" data-nxa="next" aria-pressed="${task === 'w' && !!e}">Wie geht es weiter?</button><button type="button" class="btn sm" data-nxa="alt" aria-pressed="${task === 'a'}">Varianten dieser Zeile</button></div>` : '';
+  el.innerHTML = `<div class="nx-h"><b>${esc(nm)}</b><span>${esc(zl)}${hint ? ` · ${esc(hint)}` : ''}</span>${more}${x}</div>${body}${acts}`;
+}
+// Vorschlag einsetzen: neue Zeile an der Stelle (danach steht der Cursor auf der nächsten leeren Zeile) oder die Zeile ersetzen
+function nxUse(i) {
+  const P = nxPlace(); if (P.kind !== 'write' && P.kind !== 'line') return;
+  const task = P.kind === 'line' && nxAt === nxKey(P, 'a') ? 'a' : 'w', e = nxCache.get(nxKey(P, task)), it = e && e.items[i]; if (!it) return;
+  const s = cur(), ta = $('#lyrics'), ly = it.ly ? `(${it.ly})` : null; let L, caret;
+  if (task === 'a') {
+    const l = P.l; L = ta.value.split('\n'); s.vars = s.vars || {}; const v = (s.vars[l.slot] = s.vars[l.slot] || { alts: [] });
+    if (!v.alts.some(x => x.t === l.text)) v.alts.unshift({ t: l.text, at: Date.now(), src: 'vorher' }); v.alts = v.alts.slice(0, MAX_ALTS);
+    L[l.li] = it.t; if (ly) { if (l.lli >= 0) L[l.lli] = ly; else L.splice(l.li + 1, 0, ly); } caret = l.li;
+  } else { const r = placeLines(ta.value, P, [it.t, ...(ly ? [ly] : [])]); L = r.lines; caret = r.caret; }
+  ta.value = L.join('\n'); const c = L.slice(0, caret + 1).join('\n').length; ta.setSelectionRange(c, c); ta.dispatchEvent(new Event('input')); caretLi = -2; onCaret();
+  $('#bd').children[caret]?.scrollIntoView({ block: 'nearest' });
+}
+$('#nx').addEventListener('pointerdown', e => { if (e.target.closest('button') && document.activeElement === $('#lyrics')) e.preventDefault(); });
+$('#nx').addEventListener('click', e => {
+  const u = e.target.closest('[data-nxu]'); if (u) { nxUse(+u.dataset.nxu); return; }
+  const b = e.target.closest('[data-nxa]'); if (!b) return; const k = b.dataset.nxa, P = nxPlace();
+  if (k === 'on') { nxSet(true); return; } if (k === 'off') { nxSet(false); toast('Vorschläge aus. Im Zeilen-Radar schaltest du sie wieder ein.'); return; }
+  if (k === 'stop') { nxReq && nxReq.ctrl && nxReq.ctrl.abort(); return; }
+  if (P.kind !== 'write' && P.kind !== 'line') return;
+  if (k === 'alt') { nxTask = 'a'; if (!nxCache.has(nxKey(P, 'a'))) nxFetch(P, 'a'); else renderNx(); return; }
+  if (k === 'next' || k === 'get') { nxTask = 'w'; if (!nxCache.has(nxKey(P, 'w'))) nxFetch(P, 'w'); else renderNx(); return; }
+  if (k === 'more') nxFetch(P, nxTask === 'a' && P.kind === 'line' ? 'a' : 'w', true);
+});
 
 /* ---------- Flow: Rhythmus, Klang, Sinn ---------- */
 function renderFlow() {
@@ -579,6 +737,7 @@ const deck = createDeck($('#dkTop'), $('#dkBody'), {
   onLoops: L => { cur().loops = L; touch(); },
   onSelect: j => { const g = tl && tl.segs[j]; if (!g || !g.occ || (!mq.matches && tab !== 'write')) return; const el = $('#bd').children[g.occ.sec.hl]; if (!el) return; el.scrollIntoView({ block: 'center', behavior: 'smooth' }); el.classList.remove('hit'); void el.offsetWidth; el.classList.add('hit'); },
   onToast: toast,
+  onTime: t => { const p = $('#feP'), a = cur().audio; if (p && a && a.dur) p.style.left = `${((100 * t) / a.dur).toFixed(3)}%`; },
 });
 function mountDeck() { const home = !mq.matches && tab === 'demo' ? $('#dkDemo') : $('#dkHome'); if ($('#dkTop').parentNode !== home) { home.append($('#dkTop'), $('#dkBody')); deck.redraw(); } }
 new ResizeObserver(() => { const h = $('#dkTop').hidden ? 0 : $('#dkTop').offsetHeight; document.documentElement.style.setProperty('--dkh', h + 'px'); }).observe($('#dkTop'));
@@ -623,15 +782,6 @@ function renderDemo() {
   const T = gridOf(a.bpm, 0, s.meter), names = segNames(a.struct || [], lang()), occ = occurrences(A), map = a.struct ? mapSegs(a.struct, occ) : [];
   const D = describe(a.mix, a.struct, a.bpm, T.bpb);
   const tm = bpm => (bpm < 90 ? 'langsam' : bpm < 125 ? 'mittel' : 'schnell'), half = a.bpm >= 130 ? `, Half-Time ${num(a.bpm / 2, a.bpm % 2 ? 2 : 0)}` : '';
-  const rows = (a.struct || []).map((g, j) => {
-    const m = map[j], bars = barsIn(g.a, g.b, T), o = m >= 0 ? occ[m] : null, n = o ? o.lines.length : 0, per = +s.bars || 2;
-    const fit = !o ? (/Intro|Outro|Solo/.test(g.label) ? 'instrumental' : 'noch kein Text') : !n ? `Text: ${o.sec.name}, noch leer` : Math.abs(n * per - bars) <= 1 ? `${n} Zeilen × ${per} Takte, passt` : n * per < bars ? `${n} Zeilen, ${bars - n * per} Takte frei` : `${n} Zeilen, ${n * per - bars} Takte zu viel`;
-    return `<li class="fr" style="--c:${segColor(g.label)}"><button type="button" class="fp" data-fp="${j}" aria-label="${esc(names[j])} loopen und abspielen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l11-6.5z" fill="currentColor"/></svg></button>
-      <div class="fm"><b>${esc(names[j])}</b><span>${fmt(g.a)}–${fmt(g.b)} · ${bars} Takte · ${esc(fit)}</span>${D[j] ? `<span class="fmx">${esc(sentence(D[j]))}</span>` : ''}</div>
-      <label><span class="sr">Art von ${esc(names[j])}</span><select class="f" data-fl="${j}">${LABELS.map(L => `<option value="${L}"${L === g.label ? ' selected' : ''}>${esc(LBL(L))}</option>`).join('')}</select></label>
-      <label><span class="sr">Text für ${esc(names[j])}</span><select class="f" data-ft="${j}"><option value="">Text: automatisch${!g.txt && o ? ` (${esc(o.sec.name)})` : ''}</option><option value="-"${g.txt === '-' ? ' selected' : ''}>ohne Text</option>${occ.map(q => `<option value="${esc(q.key)}"${g.txt === q.key ? ' selected' : ''}>Text: ${esc(q.sec.name)}${q.key.endsWith('@1') ? '' : ` (${q.key.split('@')[1]}.)`}</option>`).join('')}</select></label>
-      <span class="fx"><button type="button" class="btn sm" data-fs="${j}">Am Playhead teilen</button>${j < a.struct.length - 1 ? `<button type="button" class="btn sm" data-fm="${j}">Mit nächstem verbinden</button>` : ''}</span></li>`;
-  }).join('');
   $('#aRes').innerHTML = `<div class="kv">
     <div class="st"><b>${esc(a.bpm)}</b><span>BPM, ${tm(a.bpm)}${half}</span><div class="half"><button type="button" data-tm="0.5" aria-label="Halbes Tempo">½</button><button type="button" data-tm="2" aria-label="Doppeltes Tempo">×2</button></div></div>
     <div class="st"><b>${esc(a.keyName)}</b><span>Tonart, Sicherheit ${esc(a.conf)}${a.conf !== 'hoch' ? `, evtl. ${esc(a.alt)}` : ''}</span></div>
@@ -639,10 +789,89 @@ function renderDemo() {
     <div class="st"><b>${fmt(a.dur)}</b><span>${esc(s.meter || '4/4')}, Takt 1 am Anfang, Dynamik ${esc(a.range)} dB</span></div></div>
     ${arrHTML(s, a, D, names, T)}
     ${buf ? '' : '<p class="hint">Zum Anhören die Datei einmal auswählen, oben im Deck oder hier mit „Neue Fassung laden“. Gleiche Länge und gleicher Name verbinden nur, ohne neu zu analysieren.</p>'}
-    ${a.struct ? `<div class="formh"><h3>Form</h3><p class="hint">Automatisch erkannt. Namen, Grenzen und Text-Zuordnung kannst du korrigieren. ▶ loopt einen Abschnitt.</p></div><ol class="form">${rows}</ol>` : '<p class="hint">Keine Form erkannt: Die Aufnahme braucht ein klares Tempo und mindestens 8 Takte.</p>'}
+    ${a.struct && a.struct.length ? `<section class="fe" aria-label="Form bearbeiten"><div class="formh"><h3>Form</h3><button type="button" class="btn sm" id="feUndo"${undoOf(s).length ? '' : ' disabled'}>Rückgängig</button></div>
+      <p class="hint">Automatisch erkannt. Zieh die Grenzen im Streifen oder tipp einen Abschnitt an und schieb ihn mit ‹ ›: früher, später, kürzer, länger. Alles rastet auf Takte.</p>
+      <div id="feBox">${formHTML(s, a, D, names, T, occ, map)}</div></section>` : '<p class="hint">Keine Form erkannt: Die Aufnahme braucht ein klares Tempo und mindestens 8 Takte.</p>'}
     <div class="row cta"><button class="btn pri" type="button" id="toSet">Weiter: Einschätzung und Setting</button><button class="btn" type="button" id="reAn"${buf ? '' : ' disabled'}>Neu analysieren</button></div>`;
   paintSpec();
 }
+/* Form bearbeiten: Streifen mit Grenzen zum Ziehen, gewählter Abschnitt mit ‹ › pro Takt, Liste aller Abschnitte */
+let formSel = 0, formUndo = { id: '', st: [] };
+const undoOf = s => (formUndo.id === s.id ? formUndo.st : (formUndo = { id: s.id, st: [] }).st);
+const PLAYI = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l11-6.5z" fill="currentColor"/></svg>';
+// Wellenform als Fläche (Werte 0–100), Mitte bei 20
+function wavePath(pk) { const n = pk.length; let d = 'M0 20'; for (let i = 0; i < n; i++) d += `L${i} ${(20 - Math.max(0.6, pk[i] / 5.2)).toFixed(1)}`; for (let i = n - 1; i >= 0; i--) d += `L${i} ${(20 + Math.max(0.6, pk[i] / 5.2)).toFixed(1)}`; return d + 'Z'; }
+// Passt der Text in den Abschnitt? (Zeilen × Takte pro Zeile gegen die Takte der Demo)
+function fitOf(s, g, o, T) {
+  const bars = barsIn(g.a, g.b, T), n = o ? o.lines.length : 0, per = +s.bars || 2;
+  return !o ? (/Intro|Outro|Solo/.test(g.label) ? 'instrumental' : 'noch kein Text') : !n ? `Text: ${o.sec.name}, noch leer` : Math.abs(n * per - bars) <= 1 ? `${n} Zeilen × ${per} Takte, passt` : n * per < bars ? `${n} Zeilen, ${bars - n * per} Takte frei` : `${n} Zeilen, ${n * per - bars} Takte zu viel`;
+}
+const barNoT = (t, T) => Math.round((t - T.t0) / T.bar) + 1;
+function formHTML(s, a, D, names, T, occ, map) {
+  const S = a.struct, n = S.length, j = (formSel = Math.min(Math.max(0, formSel), n - 1)), g = S[j], dur = a.dur, pc = t => `${((100 * t) / dur).toFixed(3)}%`;
+  const nb = Math.round(dur / T.bar), every = [1, 2, 4, 8, 16, 32, 64].find(e => nb / e <= 14) || 64, pk = a.peaks || [];
+  const b0 = barNoT(g.a, T), b1 = Math.max(b0, barNoT(g.b, T) - 1), bars = barsIn(g.a, g.b, T), o = map[j] >= 0 ? occ[map[j]] : null, first = j === 0, last = j === n - 1;
+  const strip = `<div class="fe-st" id="feSt">
+      ${S.map((x, i) => `<button type="button" class="fe-b" data-fsel="${i}" style="left:${pc(x.a)};width:${pc(x.b - x.a)};--c:${segColor(x.label)}" aria-pressed="${i === j}" aria-label="${esc(names[i])}, Takt ${barNoT(x.a, T)} bis ${Math.max(barNoT(x.a, T), barNoT(x.b, T) - 1)}, auswählen"><b>${esc(names[i])}</b><span>${barsIn(x.a, x.b, T)}</span></button>`).join('')}
+      ${pk.length ? `<svg class="fe-wv" viewBox="0 0 ${pk.length} 40" preserveAspectRatio="none" aria-hidden="true"><path d="${wavePath(pk)}"/></svg>` : ''}
+      ${S.slice(1).map((x, i) => `<i class="fe-e${i + 1 === j || i + 1 === j + 1 ? ' on' : ''}" data-k="${i + 1}" style="left:${pc(x.a)}"></i>`).join('')}
+      <i class="fe-p" id="feP" style="left:${pc(Math.min(dur, deck.pos()))}"></i></div>
+    <div class="fe-ru" aria-hidden="true">${Array.from({ length: Math.floor((nb - 1) / every) + 1 }, (_, i) => i * every).map(b => `<span style="left:${pc(T.t0 + b * T.bar)}">${b + 1}</span>`).join('')}</div>
+    <p class="fe-tip" id="feTip" aria-live="polite"></p>`;
+  const arrow = (fn, d, dis, lbl, txt) => `<button type="button" class="fe-n" data-fn="${fn}" data-d="${d}"${dis ? ' disabled' : ''} aria-label="${lbl}">${txt}</button>`;
+  const ins = `<div class="fe-in" style="--c:${segColor(g.label)}">
+      <div class="fe-ih"><button type="button" class="fp" data-fp="${j}" aria-label="${esc(names[j])} loopen und abspielen">${PLAYI}</button>
+        <div><b>${esc(names[j])}</b><span>${fmt(g.a)}–${fmt(g.b)} · Takt ${b0}–${b1} · ${bars} ${bars === 1 ? 'Takt' : 'Takte'}</span></div>
+        <span class="fe-nav"><button type="button" class="fe-n" data-fnav="-1"${first ? ' disabled' : ''} aria-label="Vorheriger Abschnitt">‹</button><button type="button" class="fe-n" data-fnav="1"${last ? ' disabled' : ''} aria-label="Nächster Abschnitt">›</button></span></div>
+      <div class="fe-g">
+        <span class="fe-l">Anfang</span>${arrow('a', -1, first, 'Anfang einen Takt früher', '‹')}<b class="fe-v">${first ? 'Anfang' : `T. ${b0}`}</b>${arrow('a', 1, first, 'Anfang einen Takt später', '›')}
+        <span class="fe-l">Ende</span>${arrow('b', -1, last, 'Ende einen Takt früher', '‹')}<b class="fe-v">${last ? 'Schluss' : `T. ${b1}`}</b>${arrow('b', 1, last, 'Ende einen Takt später', '›')}
+        <span class="fe-l">Verschieben</span>${arrow('move', -1, first || last, 'Ganzen Abschnitt einen Takt früher', '‹')}<b class="fe-v">1 Takt</b>${arrow('move', 1, first || last, 'Ganzen Abschnitt einen Takt später', '›')}
+      </div>
+      <div class="fe-sl"><label>Art<select class="f" data-fl="${j}">${LABELS.map(L => `<option value="${L}"${L === g.label ? ' selected' : ''}>${esc(LBL(L))}</option>`).join('')}</select></label>
+        <label>Text<select class="f" data-ft="${j}"><option value="">automatisch${!g.txt && o ? ` (${esc(o.sec.name)})` : ''}</option><option value="-"${g.txt === '-' ? ' selected' : ''}>ohne Text</option>${occ.map(q => `<option value="${esc(q.key)}"${g.txt === q.key ? ' selected' : ''}>${esc(q.sec.name)}${q.key.endsWith('@1') ? '' : ` (${q.key.split('@')[1]}.)`}</option>`).join('')}</select></label></div>
+      <div class="fe-x"><button type="button" class="btn sm" data-fx="split"${bars < 2 ? ' disabled' : ''}>Teilen</button>${first ? '' : '<button type="button" class="btn sm" data-fx="prev">Mit vorherigem verbinden</button>'}${last ? '' : '<button type="button" class="btn sm" data-fx="next">Mit nächstem verbinden</button>'}</div>
+      <p class="fe-f">${esc(fitOf(s, g, o, T))}${D[j] ? ` · ${esc(sentence(D[j]))}` : ''}</p></div>`;
+  const list = `<ol class="form">${S.map((x, i) => { const oi = map[i] >= 0 ? occ[map[i]] : null; return `<li class="fr${i === j ? ' on' : ''}" style="--c:${segColor(x.label)}"><button type="button" class="fp" data-fp="${i}" aria-label="${esc(names[i])} loopen und abspielen">${PLAYI}</button>
+      <button type="button" class="fm" data-fsel="${i}" aria-pressed="${i === j}"><b>${esc(names[i])}</b><span>${fmt(x.a)}–${fmt(x.b)} · ${barsIn(x.a, x.b, T)} Takte · ${esc(fitOf(s, x, oi, T))}</span>${D[i] ? `<span class="fmx">${esc(sentence(D[i]))}</span>` : ''}</button></li>`; }).join('')}</ol>`;
+  return strip + ins + list;
+}
+function renderForm() {
+  const s = cur(), a = s.audio, box = $('#feBox'); if (!box || !a || !a.struct) return;
+  const T = gridOf(a.bpm, 0, s.meter), occ = occurrences(A), map = mapSegs(a.struct, occ);
+  box.innerHTML = formHTML(s, a, describe(a.mix, a.struct, a.bpm, T.bpb), segNames(a.struct, lang()), T, occ, map);
+}
+// Neue Form übernehmen: alte Fassung für „Rückgängig“ merken
+function commitStruct(R, msg) {
+  const s = cur(), a = s.audio, st = undoOf(s); st.push(JSON.stringify(a.struct)); if (st.length > 30) st.shift();
+  a.struct = R; touch(); refreshTL(); renderEditor(); renderDemo(); if (msg) toast(msg);
+}
+// Grenze ziehen: Griff in der Nähe des Fingers (22 px), sonst wählt der Tipp den Abschnitt
+function feDown(e, st) {
+  const s = cur(), a = s.audio; if (!a || !a.struct || e.button > 0) return;
+  const rc = st.getBoundingClientRect(), T = gridOf(a.bpm, 0, s.meter), tAt = x => Math.max(0, Math.min(a.dur, ((x - rc.left) / rc.width) * a.dur));
+  const k = edgeNear(a.struct, tAt(e.clientX), (22 / rc.width) * a.dur); if (k < 1) return;
+  e.preventDefault(); try { st.setPointerCapture(e.pointerId); } catch (err) { /* egal */ }
+  const base = a.struct, names = segNames(base, lang()), x0 = e.clientX, edge = st.querySelector(`.fe-e[data-k="${k}"]`), B = st.querySelectorAll('.fe-b'); let R = null, moved = false;
+  edge?.classList.add('drag');
+  const pc = t => `${((100 * t) / a.dur).toFixed(3)}%`;
+  const mv = ev => {
+    if (!moved && Math.abs(ev.clientX - x0) < 4) return; moved = true;
+    R = moveEdge(base, k, tAt(ev.clientX), T); if (!R) return; const x = R[k].a;
+    edge.style.left = pc(x); B[k - 1].style.width = pc(x - R[k - 1].a); B[k].style.left = pc(x); B[k].style.width = pc(R[k].b - x);
+    B[k - 1].querySelector('span').textContent = barsIn(R[k - 1].a, x, T); B[k].querySelector('span').textContent = barsIn(x, R[k].b, T);
+    $('#feTip').textContent = `${names[k - 1]} | ${names[k]}: Takt ${barNoT(x, T)} · ${fmt(x)}`;
+  };
+  const up = ev => {
+    st.removeEventListener('pointermove', mv); st.removeEventListener('pointerup', up); st.removeEventListener('pointercancel', up);
+    if (moved && R && Math.abs(R[k].a - base[k].a) > 0.005) { commitStruct(R, `${names[k]} beginnt jetzt bei Takt ${barNoT(R[k].a, T)}.`); return; }
+    if (!moved && ev.type === 'pointerup') { const t = tAt(ev.clientX), i = base.findIndex(g => t >= g.a && t < g.b); if (i >= 0) formSel = i; }
+    renderForm();
+  };
+  st.addEventListener('pointermove', mv); st.addEventListener('pointerup', up); st.addEventListener('pointercancel', up);
+}
+$('#aRes').addEventListener('pointerdown', e => { const st = e.target.closest('#feSt'); if (st) feDown(e, st); });
+
 // Was im Song passiert: Abschnitte, Spuren pro Takt (0–9, Höhe = Stärke), Spektrogramm, Ablesezeile
 const LANES = [['dr', 'Schlagzeug'], ['lo', 'Low End'], ['gt', 'Gitarren'], ['ck', 'Stakkato'], ['pd', 'Flächen'], ['hi', 'Höhen'], ['w', 'Breite']];
 function arrHTML(s, a, D, names, T) {
@@ -681,7 +910,7 @@ function arrRead(e) {
 }
 $('#aRes').addEventListener('pointermove', e => { if (e.pointerType === 'mouse') arrRead(e); });
 $('#aRes').addEventListener('pointerdown', arrRead);
-function editStruct(fn) { const s = cur(); fn(s.audio.struct); touch(); refreshTL(); renderEditor(); renderDemo(); }
+function editStruct(fn) { const R = cur().audio.struct.map(g => ({ ...g })); fn(R); commitStruct(R); }
 $('#aRes').addEventListener('click', e => {
   const s = cur(), a = s.audio; if (!a) return; const T = gridOf(a.bpm, 0, s.meter), b = e.target.closest('button'); if (!b) return;
   if (b.dataset.tm) {
@@ -689,8 +918,23 @@ $('#aRes').addEventListener('click', e => {
     if (buf) reanalyze({ bpm: a.bpm, keep: true }); return;
   }
   if (b.dataset.fp) { setTab(mq.matches ? 'demo' : tab); deck.select(+b.dataset.fp, true); return; }
-  if (b.dataset.fs) { const j = +b.dataset.fs, g = a.struct[j], t = snapTo(deck.pos(), T, T.bar); if (!(t > g.a + T.bar * 0.5 && t < g.b - T.bar * 0.5)) { toast('Spring erst mit dem Playhead in diesen Abschnitt, an die Stelle, wo der neue beginnt.'); return; } editStruct(S => S.splice(j, 1, { ...g, b: +t.toFixed(2), txt: undefined }, { ...g, a: +t.toFixed(2), txt: undefined })); return; }
-  if (b.dataset.fm) { const j = +b.dataset.fm; editStruct(S => { S[j] = { ...S[j], b: S[j + 1].b }; S.splice(j + 1, 1); }); return; }
+  if (b.dataset.fsel) { formSel = +b.dataset.fsel; renderForm(); if (b.classList.contains('fm')) $('#feSt')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); return; }
+  if (b.dataset.fnav) { formSel += +b.dataset.fnav; renderForm(); return; }
+  if (b.id === 'feUndo') { const st = undoOf(s); if (!st.length) return; a.struct = JSON.parse(st.pop()); touch(); refreshTL(); renderEditor(); renderDemo(); toast('Letzte Änderung an der Form zurückgenommen.'); return; }
+  if (b.dataset.fn) {
+    const j = formSel, R = nudgeSeg(a.struct, j, b.dataset.fn, +b.dataset.d, T), nm = segNames(a.struct, lang())[j];
+    if (!R || R.every((g, i) => Math.abs(g.a - a.struct[i].a) < 0.005 && Math.abs(g.b - a.struct[i].b) < 0.005)) { toast(b.dataset.fn === 'move' ? 'Weiter geht es nicht: Der Nachbar braucht mindestens einen Takt. Sonst erst verbinden.' : 'Weiter geht es nicht: Jeder Abschnitt braucht mindestens einen Takt.'); return; }
+    commitStruct(R); return;
+  }
+  if (b.dataset.fx) {
+    const j = formSel, g = a.struct[j], nm = segNames(a.struct, lang());
+    if (b.dataset.fx === 'split') {
+      const p = deck.pos(), inside = p > g.a + T.bar * 0.5 && p < g.b - T.bar * 0.5, R = splitSeg(a.struct, j, inside ? p : (g.a + g.b) / 2, T); if (!R) return;
+      commitStruct(R, `${nm[j]} ${inside ? 'am Playhead' : 'in der Mitte'} geteilt, bei Takt ${barNoT(R[j + 1].a, T)}.`); return;
+    }
+    const d = b.dataset.fx === 'prev' ? -1 : 1, R = mergeSeg(a.struct, j, d); if (!R) return; formSel = Math.min(j, j + d);
+    commitStruct(R, `${nm[j]} und ${nm[j + d]} verbunden.`); return;
+  }
   if (b.id === 'toSet') { step = 'set'; renderDemo(); window.scrollTo({ top: 0, behavior: 'smooth' }); return; }
   if (b.id === 'reAn' && buf) { reanalyze(); }
 });
@@ -971,7 +1215,7 @@ FIELDS.forEach(f => $('#' + f).addEventListener('input', () => {
   const s = cur(), v = f === 'bars' ? +$('#bars').value : $('#' + f).value;
   if (f === 'lyrics') autoVersion(s, s.lyrics);
   s[f] = v; touch();
-  if (f === 'lyrics') { runAnalysis(false); if (caretLine() !== caretLi) onCaret(); else renderRadar(); return; }
+  if (f === 'lyrics') { runAnalysis(false); if (caretLine() !== caretLi) onCaret(); else renderRadar(); nxSoon(true); return; }
   if (f === 'bpm' && s.audio && +v >= 40 && +v <= 260) { s.audio.bpm = +v; s.audio.feeling = feelingOf(+v, s.audio.mode, s.audio.range); }
   if (['lang', 'bpm', 'meter', 'bars', 'title'].includes(f)) { runAnalysis(f === 'title' ? false : true); if (tab === 'demo') renderDemo(); }
   if (f !== 'ideas') renderHead();
@@ -983,7 +1227,7 @@ $('#tap').addEventListener('click', () => {
 });
 // Tippmodus (Handy): Dock weg, Kopfleiste scrollt mit, Radar klebt oben
 let typT = 0; const TYPING = '#lyrics,#ideas,#title';
-document.addEventListener('focusin', e => { if (e.target.matches?.(TYPING)) { clearTimeout(typT); document.body.classList.add('typing'); } });
+document.addEventListener('focusin', e => { if (e.target.matches?.(TYPING)) { clearTimeout(typT); document.body.classList.add('typing'); if (e.target.id === 'lyrics') nxSoon(false); } });
 document.addEventListener('focusout', e => { if (e.target.matches?.(TYPING)) typT = setTimeout(() => document.body.classList.remove('typing'), 150); });
 const mq = matchMedia('(min-width:900px)');
 function setTab(t) {
@@ -994,7 +1238,7 @@ function setTab(t) {
   try { localStorage.setItem('textwerk.tab', t); } catch (e) { /* egal */ }
 }
 $('#dock').addEventListener('click', e => { const b = e.target.closest('[data-t]'); if (!b) return; const same = b.dataset.t === tab; setTab(b.dataset.t); if (!mq.matches && !same) window.scrollTo({ top: 0 }); });
-mq.addEventListener?.('change', () => { setTab(tab); renderEditor(); mountDeck(); });
+mq.addEventListener?.('change', () => { setTab(tab); renderEditor(); mountDeck(); mountNx(); renderNx(); });
 
 /* ---------- Start ---------- */
 const saved = lsLoad(); songs = saved.songs || {}; for (const [k, v] of Object.entries(songs)) v.id = k;
@@ -1007,7 +1251,7 @@ loadSong(curId); setTab(homeTab(cur()) === 'demo' ? 'demo' : tab); status('Auf d
 (async () => {
   if (!window.claude || !window.claude.use) { $('#coachOff').hidden = false; return; }
   const [db, user, smp] = await Promise.all(['db', 'user', 'sample'].map(n => window.claude.use(n).catch(() => null)));
-  sampleFn = smp; if (!smp) $('#coachOff').hidden = false;
+  sampleFn = smp; if (!smp) $('#coachOff').hidden = false; else { renderRadar(); mountNx(); nxSoon(false); }
   const uid = user ? await user.id().catch(() => null) : null; if (!db || !uid) return;
   store = { col: db.collection('data/users/' + uid) }; let first = true;
   const to = setTimeout(() => status('Konto-Speicher gerade nicht erreichbar, auf diesem Gerät gesichert', 'err'), 10000);

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { analyze } from '../src/text.js';
 import { peaksOf } from '../src/audio.js';
 import { analyzeAll } from '../src/mix.js';
-import { gridOf, posAt, barStart, occurrences, mapSegs, timeline, lineAt, placesOf, assess, aimOf, aimKind, skeletonOf, segNames } from '../src/song.js';
+import { gridOf, posAt, barStart, occurrences, mapSegs, timeline, lineAt, placesOf, assess, aimOf, aimKind, skeletonOf, segNames, moveEdge, nudgeSeg, splitSeg, mergeSeg, edgeNear } from '../src/song.js';
 import { song, AM, CH, BR } from './synth.mjs';
 
 const near = (a, b, d, m) => assert.ok(Math.abs(a - b) <= d, `${m || ''} ${a} statt ${b}`);
@@ -110,4 +110,33 @@ test('Einschätzung mit dem Mix: Gitarren, Half-Time-Refrain, Breakdown, Trap-Be
   // Trap-Beat: 16tel-Hats, 808, keine Gitarren
   const T = { bars: 8, chords: AM, level: 1, kit: 'trap', sub: true }, t = song(140, [T, { ...T, pad: true }, T, { ...T, pad: true }]);
   const rt = analyzeAll(t.x, t.sr, 4); assert.equal(assess(rt, {}).genres[0].n, 'Trap');
+});
+
+test('Form von Hand: Grenzen ziehen, verschieben, teilen, verbinden', () => {
+  // 120 BPM, 4/4: ein Takt = 2 s. Strophe 0–16, Refrain 16–32, Strophe 32–48, Outro 48–50.5 (Ende der Datei)
+  const g = gridOf(120, 0, '4/4'), S = [{ a: 0, b: 16, label: 'Strophe', cl: 0 }, { a: 16, b: 32, label: 'Refrain', cl: 1, txt: 'Chorus@1' }, { a: 32, b: 48, label: 'Strophe', cl: 0 }, { a: 48, b: 50.5, label: 'Outro', cl: 2 }];
+  const ab = R => R.map(x => `${x.a}-${x.b}`).join(' ');
+  // Grenze ziehen: auf Takte gerastet, Nachbarn behalten mindestens einen Takt, das Original bleibt unverändert
+  assert.equal(ab(moveEdge(S, 1, 19.3, g)), '0-20 20-32 32-48 48-50.5');
+  assert.equal(ab(moveEdge(S, 1, 40, g)), '0-30 30-32 32-48 48-50.5');
+  assert.equal(ab(moveEdge(S, 3, 55, g)), '0-16 16-32 32-48 48-50.5', 'das Outro ist zu kurz für einen kürzeren Rest');
+  assert.equal(ab(S), '0-16 16-32 32-48 48-50.5'); assert.equal(moveEdge(S, 0, 4, g), null);
+  // Anfang, Ende, ganz verschieben (Länge bleibt, Art und Text-Zuordnung auch)
+  assert.equal(ab(nudgeSeg(S, 1, 'a', -1, g)), '0-14 14-32 32-48 48-50.5');
+  assert.equal(ab(nudgeSeg(S, 1, 'b', 2, g)), '0-16 16-36 36-48 48-50.5');
+  const mv = nudgeSeg(S, 1, 'move', 1, g); assert.equal(ab(mv), '0-18 18-34 34-48 48-50.5'); assert.equal(mv[1].txt, 'Chorus@1');
+  assert.equal(nudgeSeg(S, 0, 'move', 1, g), null, 'der erste Abschnitt beginnt immer am Anfang');
+  assert.equal(nudgeSeg(S, 0, 'a', -1, g), null); assert.equal(nudgeSeg(S, 3, 'b', 1, g), null);
+  let R = S; for (let i = 0; i < 7; i++) R = nudgeSeg(R, 1, 'move', -1, g); assert.equal(ab(R), '0-2 2-18 18-48 48-50.5');
+  assert.equal(nudgeSeg(R, 1, 'move', -1, g), null, 'davor bleibt mindestens ein Takt');
+  // Teilen am Playhead (gerastet), die Text-Zuordnung fällt weg; Verbinden in beide Richtungen
+  const sp = splitSeg(S, 1, 23.1, g); assert.equal(ab(sp), '0-16 16-24 24-32 32-48 48-50.5'); assert.equal(sp[1].txt, undefined); assert.equal(sp[2].label, 'Refrain');
+  assert.equal(ab(splitSeg(S, 1, 99, g)), '0-16 16-30 30-32 32-48 48-50.5', 'außerhalb: am Rand des Abschnitts');
+  assert.equal(splitSeg([{ a: 0, b: 2 }], 0, 1, g), null, 'ein Takt lässt sich nicht teilen');
+  const mn = mergeSeg(S, 1, 1); assert.equal(ab(mn), '0-16 16-48 48-50.5'); assert.equal(mn[1].label, 'Refrain');
+  const mp = mergeSeg(S, 1, -1); assert.equal(ab(mp), '0-32 32-48 48-50.5'); assert.equal(mp[0].label, 'Strophe', 'gleich lang: der frühere bleibt');
+  const mo = mergeSeg(S, 3, -1); assert.equal(ab(mo), '0-16 16-32 32-50.5'); assert.equal(mo[2].label, 'Strophe', 'das kurze Outro geht in der Strophe auf');
+  assert.equal(mergeSeg(S, 3, 1), null);
+  // Grenze in der Nähe einer Zeit
+  assert.equal(edgeNear(S, 31, 1.5), 2); assert.equal(edgeNear(S, 24, 1.5), -1); assert.equal(edgeNear(S, 0.2, 1.5), -1, 'der Anfang ist keine Grenze');
 });

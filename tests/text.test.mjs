@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { sylDe, sylEn, rhymeKey, analyze, klangLine, mkLine, coachLines, lineDiff, stressedVowel } from '../src/text.js';
+import { sylDe, sylEn, rhymeKey, analyze, klangLine, mkLine, coachLines, lineDiff, stressedVowel, writeSpot, placeLines, nextLines } from '../src/text.js';
 
 const SONG = `[Strophe 1]
 Die Straßen glänzen nach dem Regen
@@ -76,4 +76,27 @@ Warum: kürzer und klarer.`;
 test('Zeilen-Diff', () => {
   const d = lineDiff('a\nb\nc', 'a\nx\nc\nd');
   assert.deepEqual(d, [['=', 'a'], ['-', 'b'], ['+', 'x'], ['=', 'c'], ['+', 'd']]);
+});
+
+test('Vorschläge am Cursor: Stelle, Einsetzen, Antwort lesen', () => {
+  const T = '[Verse 1]\nI left the porch light on\n\n[Chorus]\n\n[Verse 2]\nfirst line\n(SCREAM)\nsecond line\n';
+  // Zeilen: 0 [Verse 1], 1 Text, 2 leer, 3 [Chorus], 4 leer, 5 [Verse 2], 6 first line, 7 (SCREAM), 8 second line, 9 leer
+  const w = (li, o) => assert.deepEqual(writeSpot(T, li, 'en'), o, `Zeile ${li}`);
+  w(2, { kind: 'write', at: 2, ins: false, hl: 0, name: 'Verse 1', n: 1 });
+  w(0, { kind: 'none' }); w(3, { kind: 'write', at: 4, ins: true, hl: 3, name: 'Chorus', n: 0 }); w(4, { kind: 'write', at: 4, ins: false, hl: 3, name: 'Chorus', n: 0 });
+  w(1, { kind: 'line', li: 1, hl: 0, name: 'Verse 1', n: 0, at: 2, ins: true });
+  w(7, { kind: 'line', li: 6, hl: 5, name: 'Verse 2', n: 0, at: 8, ins: true }); // auf dem Scream-Layer: die Zeile darüber, die nächste kommt nach dem Layer
+  w(9, { kind: 'write', at: 9, ins: false, hl: 5, name: 'Verse 2', n: 2 });
+  assert.deepEqual(writeSpot('[Chorus]\n', 0, 'en'), { kind: 'write', at: 1, ins: true, hl: 0, name: 'Chorus', n: 0 }, 'leere Überschrift');
+  assert.deepEqual(writeSpot('[A]\nx y\n\n\n[B]\ny z', 3, 'en'), { kind: 'gap' }, 'zweite leere Zeile gehört keinem Abschnitt');
+  assert.equal(writeSpot('', 0, 'en').kind, 'write'); assert.equal(writeSpot('', 0, 'en').n, 0);
+  // Einsetzen: leere Zeile ersetzen, vor einer Überschrift bleibt eine leere Zeile für den Cursor
+  let r = placeLines(T, writeSpot(T, 2, 'en'), ['New line']);
+  assert.deepEqual(r.lines.slice(0, 5), ['[Verse 1]', 'I left the porch light on', 'New line', '', '[Chorus]']); assert.equal(r.caret, 3);
+  r = placeLines('[Chorus]', writeSpot('[Chorus]', 0, 'en'), ['Hook', '(HOOK)']); assert.deepEqual(r.lines, ['[Chorus]', 'Hook', '(HOOK)', '']); assert.equal(r.caret, 3);
+  r = placeLines(T, writeSpot(T, 6, 'en'), ['between']); assert.deepEqual(r.lines.slice(6, 10), ['first line', '(SCREAM)', 'between', 'second line']); assert.equal(r.caret, 8, 'Text folgt: Cursor am Ende der neuen Zeile');
+  // Antwort des Coachs lesen: Richtung, Anführungszeichen, Silbenzahl, Scream-Layer
+  const a = nextLines('Hier drei Ideen:\n1) „I counted cars on Route 9“ || konkret\n2) **Your coat still on the hook** (7) || Detail\n3) We never said goodnight (NEVER SAID IT) ‖ Dreh\n4) zu viel');
+  assert.deepEqual(a, [{ t: 'I counted cars on Route 9', ly: '', why: 'konkret' }, { t: 'Your coat still on the hook', ly: '', why: 'Detail' }, { t: 'We never said goodnight', ly: 'NEVER SAID IT', why: 'Dreh' }]);
+  assert.deepEqual(nextLines('1) Leave the light on (yeah)'), [{ t: 'Leave the light on (yeah)', ly: '', why: '' }], 'Ad-lib in Kleinbuchstaben bleibt in der Zeile');
 });

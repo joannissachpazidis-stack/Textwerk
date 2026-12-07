@@ -158,6 +158,7 @@ export function createDeck(top, body, hooks = {}) {
   /* ---------- Position: Playhead, LCD, aktuelle Zeile ---------- */
   function frame(force) {
     if (!D.dur) return; const t = pos(), T = D.tl && D.tl.g;
+    hooks.onTime && hooks.onTime(t);
     el.ovp.style.left = `${((t / D.dur) * 100).toFixed(3)}%`; el.ovd.style.width = `${((t / D.dur) * 100).toFixed(3)}%`;
     if (open) {
       if (playing && !loop.on && (t > view.b || t < view.a)) { const s = segAt(t), pad = T ? T.bar : 2; view.a = Math.max(0, (s ? s.a : t) - pad); view.b = Math.min(D.dur, (s ? s.b : t + 16) + pad); drawDetail(); placeOverlays(); }

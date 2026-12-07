@@ -48,7 +48,7 @@
   <button type="button" role="tab" data-w="text" aria-selected="true">Text</button><button type="button" role="tab" data-w="ideas" aria-selected="false">Notizen</button><button type="button" role="tab" data-w="vers" aria-selected="false" id="verTab">Versionen</button>
  </div>
  <div id="wText">
-  <div class="radar" id="radar"></div>
+  <div class="radar" id="radar"><div id="rdIn"></div></div>
   <label class="sr" for="lyrics">Songtext</label>
   <div class="ed" id="ed"><div class="bd" id="bd" aria-hidden="true"></div><textarea id="lyrics" spellcheck="true" autocapitalize="sentences" placeholder="[Verse 1]&#10;Deine erste Zeile …&#10;&#10;[Chorus]&#10;Cleans schreibst du normal&#10;(SCREAM GLEICHZEITIG IN KLAMMERN)&#10;NUR GESCHRIEN IN GROSSBUCHSTABEN"></textarea></div>
   <p class="mini" id="mini"></p>
@@ -74,6 +74,7 @@
   <button type="button" data-t="check"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 17a8 8 0 1 1 16 0"/><path d="M12 17l4-6"/></svg><span>Check</span></button>
   <button type="button" data-t="coach"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H10l-6 4z"/></svg><span>Coach</span></button>
  </nav>
+ <aside class="nx" id="nx" aria-label="Vorschläge vom Coach am Cursor" hidden></aside>
 
  <section class="panel" id="p-flow" data-p="flow" hidden>
   <div class="ph"><h2>Flow</h2><div class="seg" id="fmode" role="group" aria-label="Ansicht"><button type="button" data-m="rhythm" aria-pressed="true">Rhythmus</button><button type="button" data-m="klang" aria-pressed="false">Klang</button><button type="button" data-m="sinn" aria-pressed="false">Sinn</button></div></div>

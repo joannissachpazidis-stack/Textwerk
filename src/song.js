@@ -34,6 +34,53 @@ export const barStart = (n, g) => g.t0 + (n - 1) * g.bar;
 export const snapTo = (t, g, unit) => g.t0 + Math.round((t - g.t0) / unit) * unit;
 export const barsIn = (a, b, g) => Math.max(1, Math.round((b - a) / g.bar));
 
+/* ---------- Form von Hand: Grenzen auf dem Takt-Raster ---------- */
+// Jede Funktion gibt eine neue Liste zurück, oder null, wenn es nicht geht. Die Abschnitte bleiben lückenlos
+// (Ende des einen = Anfang des nächsten), und jeder behält mindestens einen Takt.
+const r2 = t => +t.toFixed(2), nOf = (t, g) => (t - g.t0) / g.bar, tOf = (n, g) => r2(g.t0 + n * g.bar);
+const copy = S => S.map(s => ({ ...s }));
+// Erlaubte Taktnummern für eine Grenze zwischen a (Anfang davor) und b (Ende danach)
+const room = (a, b, g) => [Math.ceil(nOf(a, g) + 1 - 0.02), Math.floor(nOf(b, g) - 1 + 0.02)];
+/** Grenze k (zwischen Abschnitt k-1 und k) auf die Zeit t, gerastet auf Takte. */
+export function moveEdge(S, k, t, g) {
+  if (!S || k <= 0 || k >= S.length) return null;
+  const [lo, hi] = room(S[k - 1].a, S[k].b, g); if (hi < lo) return null;
+  const x = tOf(Math.min(hi, Math.max(lo, Math.round(nOf(t, g)))), g), R = copy(S);
+  R[k - 1].b = x; R[k].a = x; return R;
+}
+/** Abschnitt j um d Takte ändern: Anfang (what 'a'), Ende ('b') oder ganz verschieben ('move', Länge bleibt). */
+export function nudgeSeg(S, j, what, d, g) {
+  if (!S || !S[j] || !d) return null;
+  if (what === 'a') return j > 0 ? moveEdge(S, j, S[j].a + d * g.bar, g) : null;
+  if (what === 'b') return j < S.length - 1 ? moveEdge(S, j + 1, S[j].b + d * g.bar, g) : null;
+  if (j <= 0 || j >= S.length - 1) return null;
+  const a = S[j].a + d * g.bar, b = S[j].b + d * g.bar;
+  if (a < S[j - 1].a + g.bar - 0.02 || b > S[j + 1].b - g.bar + 0.02) return null;
+  const R = copy(S); R[j - 1].b = R[j].a = tOf(Math.round(nOf(a, g)), g); R[j].b = R[j + 1].a = tOf(Math.round(nOf(b, g)), g); return R;
+}
+/** Abschnitt j bei t teilen (auf Takte gerastet). Beide Teile behalten Art und Klangfarbe, die Text-Zuordnung fällt weg. */
+export function splitSeg(S, j, t, g) {
+  const s = S && S[j]; if (!s) return null;
+  const [lo, hi] = room(s.a, s.b, g); if (hi < lo) return null;
+  const x = tOf(Math.min(hi, Math.max(lo, Math.round(nOf(t, g)))), g), A = { ...s, b: x }, B = { ...s, a: x };
+  delete A.txt; delete B.txt; const R = copy(S); R.splice(j, 1, A, B); return R;
+}
+/**
+ * Abschnitt j mit dem nächsten (dir 1) oder vorherigen (dir -1) verbinden. Art und Text-Zuordnung kommen vom längeren
+ * der beiden (bei gleicher Länge vom früheren): Ein kurzes Fill geht im Refrain auf, nicht umgekehrt.
+ */
+export function mergeSeg(S, j, dir) {
+  const k = j + dir; if (!S || !S[j] || k < 0 || k >= S.length) return null;
+  const lo = Math.min(j, k), hi = Math.max(j, k), keep = S[hi].b - S[hi].a > S[lo].b - S[lo].a + 0.01 ? S[hi] : S[lo];
+  const R = copy(S); R.splice(lo, 2, { ...keep, a: S[lo].a, b: S[hi].b }); return R;
+}
+/** Grenze in der Nähe der Zeit t (höchstens tol Sekunden entfernt): Index k oder -1. */
+export function edgeNear(S, t, tol) {
+  let best = -1, d = tol;
+  for (let k = 1; k < (S || []).length; k++) { const e = Math.abs(S[k].a - t); if (e <= d) { d = e; best = k; } }
+  return best;
+}
+
 /* ---------- Text ↔ Demo ---------- */
 /**
  * Vorkommen der Textabschnitte in Reihenfolge: Schlüssel „Name@n“ (n-tes Vorkommen dieses Namens), Abschnitt und Zeilen.
@@ -116,7 +163,7 @@ export function aimKind(styleId, type) {
 }
 
 /**
- * Einschätzung aus Tempo, Tonart, Dynamik und Form. Den Klang (Gitarren, 808, Stimme) hört die App nicht,
+ * Einschätzung aus Tempo, Tonart, Dynamik, Form und dem, was im Mix passiert (Schätzung ohne Einzelspuren),
  * deshalb nennt sie Nähe zu Genres als Schätzung und überlässt die Entscheidung dem Songwriter.
  * o: {meter, bars, voice, genres, lang} → {genres:[{n, p}], feel, notes, plan:[{j, name, a, b, bars, kind, voice, lines, syl}]}
  */
