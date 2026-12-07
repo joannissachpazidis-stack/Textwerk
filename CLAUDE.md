@@ -1,16 +1,16 @@
 # Textwerk – Leitfaden für Claude Code
 
-Textwerk ist eine Songwriting-Werkstatt als Web-App. Sie analysiert Songtexte (Silben, Betonung, Reime, Klang) und Demo-Aufnahmen (Tempo, Tonart, Energie, Struktur). Ein KI-Coach schlägt Zeilen, Reime und Hooks vor. Die Oberfläche ist komplett auf Deutsch und wird vor allem auf dem iPhone genutzt.
+Textwerk ist eine Songwriting-Werkstatt als Web-App. Sie analysiert Songtexte (Silben, Betonung, Reime, Klang, Sinn) und Demo-Aufnahmen (Tempo, Tonart, Energie, Struktur). Sie misst Texte an einer Genre-Messlatte (Metalcore, Hardcore, Deathcore, Trap, Rap, Pop) und erkennt KI-typische Floskeln. Ein KI-Coach schlägt Zeilen, Reime und Hooks vor, nach Regeln gegen KI-Klang. Die Oberfläche ist komplett auf Deutsch und wird vor allem auf dem iPhone genutzt.
 
 Die Live-App läuft als **claude.ai-Artifact** („Textwerk Songwriting“). Dieses Repo ist die Quelle dafür.
 
 ## Aufbau
 
 ```
-index.html        Markup aller Bereiche (Text, Flow, Audio, Coach, Ideen)
+index.html        Markup: Kopfleiste, Schreiben, Dock (Flow, Check, Coach, Demo), zwei Sheets
 styles.css        Gestaltung, Hell/Dunkel über light-dark()
 src/app.js        Oberfläche, Speicher, Coach, Mitlesen mit Klick (DOM)
-src/text.js       Textanalyse – reine Funktionen, kein DOM
+src/text.js       Textanalyse, Genres, Messlatte, KI-Vibe – reine Funktionen, kein DOM
 src/audio.js      Audioanalyse – reine Funktionen auf Float32Array, kein DOM
 tests/            node:test-Tests, synthetisches Audio in tests/synth.mjs
 ```
@@ -34,10 +34,19 @@ Die App nutzt drei deklarierte Fähigkeiten. Jede kann `null` liefern, also imme
 
 Regeln der Artifact-Seite: keine Netzwerkanfragen außer Google Fonts und den CDNs cdnjs, jsdelivr und unpkg. Kein `alert`, `confirm` oder `prompt`, stattdessen eigene Dialoge im Seitenlayout. Kein `<a download>`. Mikrofon und Kamera sind gesperrt, Datei-Eingaben gehen. Werte aus Speicher oder KI **nie** ungeprüft als HTML einsetzen, immer über `esc()` bzw. `textContent`.
 
+## Oberfläche
+
+- Kopfleiste (schwarz): Song-Liste als Sheet, Speicherstatus, Song-Einstellungen als Sheet (Genre, Tempo mit Tap, Takt, Tonart, Thema, Löschen).
+- Schreiben: Titel, Song-Pills (öffnen das Sheet am passenden Feld), Text / Notizen / Versionen.
+- Editor: transparente Textarea über einem Spiegel-Layer `#bd` in derselben Grid-Zelle. Der Spiegel zeichnet Silben-Rand, Reimbuchstaben, aktuelle Zeile und Floskel-Markierungen. Beide müssen exakt gleich umbrechen (gleiche Schrift, gleiches Padding). Bricht es doch anders um, gleicht `fitCheck()` erst die 3 px iOS-Innenabstand aus (`.fix3`) und schaltet sonst den Spiegel ab (`.plain`).
+- Zeilen-Radar über dem Editor: Werte der Zeile mit dem Cursor, Ziel der nächsten Zeile (`nextTarget`), Reime aus dem eigenen Wortschatz (`ownRhymes`), Abschnitte zum Einfügen. Knöpfe dort nehmen der Textarea den Fokus nicht weg.
+- Handy: Dock unten. Beim Tippen (`body.typing`) verschwindet es, und das Radar klebt oben. Ab 900 px: Schreiben links fest, die Werkzeuge rechts als Tabs.
+- Klassennamen: Kurze generische Klassen (`.g`, `.i`, `.sec`, `.off`, `.empty`) sind schon belegt. Vor neuen Klassen in styles.css nachsehen, sonst greifen fremde Regeln.
+
 ## Datenmodell (ein Song)
 
 ```
-{ title, lang: 'de'|'en', bpm, meter: '4/4'|'3/4'|'6/8', bars, key, mood,
+{ title, genre: ''|'metalcore'|'hardcore'|'deathcore'|'trap'|'rap'|'pop', lang: 'de'|'en', bpm, meter: '4/4'|'3/4'|'6/8', bars, key, mood,
   lyrics, ideas, updated,
   coach:    [{ t, a, at, k, slot }],               // letzte Coach-Antworten
   vars:     { '<Abschnitt>#<Zeile>': { alts: [{ t, at, src }] } },   // Zeilen-Varianten
@@ -54,6 +63,14 @@ Varianten hängen an der **Position** (Abschnittsname + Zeilennummer, siehe `ana
 - Englische Vokalklassen sind grob, weil die Schreibung die Aussprache schlecht wiedergibt.
 - Das Tempo landet manchmal beim halben oder doppelten Wert. Dafür gibt es die Knöpfe ½ und ×2.
 - Strukturerkennung (`structureOf`): Akkordmerkmale pro Takt, Neuheitskurve, Prominenz-Spitzen, Einrasten auf 2er- und 4er-Takte, Gruppieren nach Ähnlichkeit, Benennen. Auf den synthetischen Testsongs ist sie zuverlässig, auf echten Aufnahmen weniger. Die Namen lassen sich in der App von Hand korrigieren.
+- Ad-libs: Text in (Klammern) zählt nicht zu Silben, Betonung und Reim. Eine Zeile nur aus Klammern hängt an der Zeile davor.
+- Abschnittstypen (`secType`): Strophe, Pre-Chorus, Refrain, Post-Chorus, Bridge, Breakdown, Intro, Outro, Solo. „Part“ zählt als Strophe, „Hook“ als Refrain.
+- Reimdichte (`rhymeDensity`): Vokalfolgen der Wörter (`vseq`, Schwa = `@`). Für jedes Wort zählt die längste gleiche Vokalfolge mit einem Wort der letzten zwei Zeilen. Mehrsilber ab drei gleichen Vokalen. Kalibriert: Prosa etwa 0,24, Pop 0,26, deutscher Rap-Part 0,71.
+- Punch (`punchOf`): Anteil betonter Silben mit Plosiv am Anfang (b, d, g, k, p, t). Grenzen in `LIMITS`.
+- KI-Vibe (`lexLine`, `vibeOf`): Wortlisten in `LEX` (KI-Lieblingswörter, abgegriffen, abstrakt, Gefühlswörter, Personifikationsverben, konkret) und gewichtete Floskel-Muster. Wert = min(100, 100·Gewicht/(Zeilen·0,6+2)); unter 20 niedrig, ab 50 hoch. Jeder Fund trägt eine Frage, die das Spezifische herausholt. Schwächen: Ironie und bewusste Genre-Zitate werden mitgezählt; ein konkreter, aber erfundener Text fällt nicht auf.
+- Konkretheit: Wortliste, Zahlen, im Deutschen großgeschriebene Nomen ohne Abstrakt-Endung, im Englischen Eigennamen und „my/your + Nomen“. Grob, aber auf den Proben stabil.
+- Messlatte (`GENRES`, `genreCheck`): Faustregeln pro Genre, keine Chart-Statistik. Kriterien mit Status ok/mid/bad/na, Begründung, Tipp, Zeilen und optionaler Skala. Ein Kriterium ohne Daten (z. B. Flow-Dichte ohne BPM) ist `na` und zählt nicht mit.
+- Coach: `rules()` enthält den Genre-Maßstab und den Block `ANTI` gegen KI-Klang. Antworten laufen zusätzlich durch `lexLine`. Wörter in `ANTI` und `LEX` zusammen pflegen.
 - Neue Heuristiken immer mit einem Test in `tests/` absichern. Für Audio synthetische Songs aus `tests/synth.mjs` verwenden.
 
 ## Konventionen
@@ -77,3 +94,5 @@ Claude Code kann das Artifact nicht selbst veröffentlichen. Nach Änderungen ge
 - Akkorde über den Zeilen, als Lead Sheet für die Probe exportieren
 - Band-Modus: Songs teilen, einzelne Zeilen kommentieren
 - Stil-Profil über alle Songs (wiederkehrende Bilder und Wörter)
+- Messlatte an eigenen Referenzsongs kalibrieren: Lieblingstexte einfügen, Werte vergleichen, Grenzen pro Person anpassen
+- Flow-Wechsel genauer erkennen (Triolen, Pausen), heute zählt nur die Streuung der Zeilenlängen

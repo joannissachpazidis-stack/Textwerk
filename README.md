@@ -1,20 +1,18 @@
 # Textwerk
 
-Eine Songwriting-Werkstatt im Browser, gemacht fürs Handy und für den Mac.
+Eine Songwriting-Werkstatt im Browser, gemacht fürs Handy und für den Mac. Sie misst deine Texte an dem, was in deinem Genre veröffentlicht wird: Metalcore, Hardcore, Deathcore, Trap, Rap oder Pop.
 
-**Text.** Du schreibst mit Abschnitten wie `[Strophe]`, `[Refrain]` und `[Bridge]`. Textstände kannst du als Versionen sichern, mit dem aktuellen Text vergleichen und zurückholen.
+**Schreiben.** Das Textblatt zeigt neben jeder Zeile die Silbenzahl und die Reimgruppe und markiert Floskeln direkt im Text. Darüber sitzt das Zeilen-Radar: Silben gegen die Vorlage, Reimpartner, Endvokal und was die nächste Zeile braucht („etwa 9 Silben, Reim auf Regen“). Dazu kommen Reime aus deinem eigenen Wortschatz und Abschnitte je nach Genre (Breakdown, Post-Chorus …). Text in (Klammern) zählt als Ad-lib. Notizen haben Schreibimpulse, die zum Genre passen. Textstände lassen sich als Versionen sichern, vergleichen und zurückholen.
 
-**Flow: Rhythmus.** Jede Zeile wird als Silbenmuster mit geschätzter Betonung angezeigt. Dazu kommen Reimschema, Silben pro Schlag und Warnungen, wenn Parallelzeilen nicht auf dieselbe Melodie passen. Beim Mitlesen mit Klick läuft die aktuelle Zeile im Takt mit.
+**Check.** Die Messlatte prüft je nach Genre bis zu elf Punkte, zum Beispiel Flow-Dichte, Hook, Kontrast zwischen Strophe und Refrain, Reimdichte und Mehrsilber (Rap, Trap), harte Konsonanten auf Callouts (Metalcore, Hardcore, Deathcore), Sangbarkeit (Pop), Bildsprache sowie „Zeigen statt sagen“. Jeder Punkt erklärt, warum er zählt, gibt einen Tipp und springt zu den betroffenen Zeilen.
 
-**Flow: Klang.** Die Vokale auf betonten Silben werden eingefärbt (offen, mittel, geschlossen), mit eigenem Hinweis auf den Endvokal jeder Zeile. Außerdem zeigt die App Stolperstellen durch Konsonantenhäufung, Alliterationen, Binnenreime und Vokalketten.
+**KI-Vibe.** Textwerk erkennt, was nach generiertem Text klingt: Floskeln („in tausend Scherben“), KI-Lieblingswörter (Neonlicht, flüstern, Ewigkeit), handelnde Abstrakta („die Stille schreit“), benannte statt gezeigte Gefühle, Klischee-Reime und gehäufte Vergleiche. Zu jeder Fundstelle stellt die App eine Frage, die das Spezifische aus deinem Leben herausholt.
 
-**Varianten.** Für jede Zeile sammelst du Alternativen, eigene oder vom Coach. Ein A/B-Vergleich zeigt jeweils Silben, Vorlage, Reim, Endvokal und Stolperstellen. Mit einem Tipp setzt du eine Variante ein, und die alte Fassung bleibt als Variante erhalten.
+**Flow.** Rhythmus zeigt Silbenmuster mit Betonung, Reimschema und Silben pro Schlag. Klang zeigt Vokalfarben, Stolperstellen, Alliterationen und Binnenreime. Sinn zeigt konkrete und abstrakte Wörter und die Floskeln. Beim Mitlesen mit Klick läuft die aktuelle Zeile im Takt mit. Für jede Zeile sammelst du Varianten und vergleichst sie A/B.
 
-**Audio.** Die App erkennt in deiner Demo Tempo, Tonart, Energieverlauf und laute Passagen. Sie findet auch die **Struktur** (Intro, Strophe, Pre-Chorus, Refrain, Bridge, Outro) und ordnet ihr deine Textabschnitte zu, mit Takt-Passung („8 Takte, Text braucht 8 – passt“). Aus der Struktur kann sie ein Gerüst für einen neuen Song anlegen. Die Analyse läuft nur auf deinem Gerät.
+**Coach.** Er kennt das Genre, die Messlatte und die KI-Vibe-Funde und schreibt nach Regeln gegen KI-Klang: konkret, ohne Floskeln, in deiner Stimme. Seine Vorschläge prüft Textwerk noch einmal auf Floskeln. Aufgaben sind zum Beispiel Messlatte-Check, „KI-Vibe raus“, Breakdown-Zeilen, Gang-Shouts, Mehrsilber-Ketten, Hook und Ad-libs oder Pre-Chorus.
 
-**Coach.** Er prüft Flow und Klang und vergleicht das Feeling von Text und Musik. Er schlägt Hooks, Bilder, Titel, Reime und Zeilen-Varianten vor und hilft, wenn du festhängst.
-
-**Ideen.** Ein Notizbuch mit Schreibimpulsen.
+**Demo.** Die App erkennt in deiner Aufnahme Tempo, Tonart, Energieverlauf und Struktur und ordnet deine Textabschnitte zu, mit Takt-Passung. Die Analyse läuft nur auf deinem Gerät.
 
 ## Entwickeln
 

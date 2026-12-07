@@ -1,5 +1,5 @@
 // Textanalyse für Songtexte – reine Funktionen ohne DOM, laufen im Browser und in Node (Tests).
-// Alles hier ist Heuristik: Silben, Betonung, Reime und Klang sind Schätzungen.
+// Alles hier ist Heuristik: Silben, Betonung, Reime, Klang, Sinn und Genre-Werte sind Schätzungen.
 
 export const FUNC = {
   de: new Set('der die das den dem des ein eine einen einem einer eines und oder aber doch denn wenn als wie so zu zum zur im in an am auf aus bei mit nach von vor für über unter um bis durch ohne ich du er sie es wir ihr mich dich sich mir dir uns euch mein dein sein meine deine seine ist bin bist sind war hab habe hat hast nicht noch schon nur auch ja da dort hier was wer wo dass ob man mal'.split(' ')),
@@ -50,27 +50,36 @@ export function vowels(k, lang) { return k ? k.replace(new RegExp('[^' + (lang =
 
 export function secType(n) {
   n = n.toLowerCase();
-  if (/pre/.test(n)) return 'Pre-Chorus'; if (/refr|chorus|hook|kehr/.test(n)) return 'Refrain'; if (/stroph|vers/.test(n)) return 'Strophe';
+  if (/post/.test(n)) return 'Post-Chorus'; if (/pre/.test(n)) return 'Pre-Chorus'; if (/breakdown|break\b/.test(n)) return 'Breakdown';
+  if (/refr|chorus|hook|kehr/.test(n)) return 'Refrain'; if (/stroph|vers|part\b/.test(n)) return 'Strophe';
   if (/bridge|mittelteil/.test(n)) return 'Bridge'; if (/intro/.test(n)) return 'Intro'; if (/outro/.test(n)) return 'Outro'; if (/solo|instrumental/.test(n)) return 'Solo';
   return n.replace(/\s*\d+$/, '');
 }
 export const INSTR = new Set(['Intro', 'Outro', 'Solo']);
 
+/** Eine Zeile zerlegen. Text in (Klammern) gilt als Ad-lib/Backing und zählt nicht zu Silben, Betonung und Reim. */
 export function mkLine(text, li, lang) {
-  const toks = (text.match(/[\p{L}\p{N}'’-]+/gu) || []).filter(t => /[\p{L}\p{N}]/u.test(t));
-  const words = toks.map(w => { const n = syl(w, lang); return { w, n, st: stress(w, n, lang) }; });
-  const end = toks.length ? toks[toks.length - 1] : ''; const key = end ? rhymeKey(end, lang) : null;
-  return { text, li, words, syl: words.reduce((s, x) => s + x.n, 0), end, key, vk: vowels(key, lang), pat: words.flatMap(x => x.st).map(v => (v ? 'X' : 'x')).join(''), letter: 'x', kind: 'n', g: 0 };
+  const toks = [], ad = []; let depth = 0;
+  for (const m of text.matchAll(/[\p{L}\p{N}'’-]+|[()]/gu)) {
+    if (m[0] === '(') { depth++; continue; } if (m[0] === ')') { depth = Math.max(0, depth - 1); continue; }
+    if (!/[\p{L}\p{N}]/u.test(m[0])) continue;
+    if (depth) ad.push(m[0]); else toks.push({ w: m[0], at: m.index });
+  }
+  const words = toks.map(({ w, at }) => { const n = syl(w, lang); return { w, at, n, st: stress(w, n, lang) }; });
+  const end = toks.length ? toks[toks.length - 1].w : ''; const key = end ? rhymeKey(end, lang) : null;
+  return { text, li, words, ad, syl: words.reduce((s, x) => s + x.n, 0), end, key, vk: vowels(key, lang), pat: words.flatMap(x => x.st).map(v => (v ? 'X' : 'x')).join(''), letter: 'x', kind: 'n', g: 0 };
 }
 
 export function parse(text, lang) {
   const secs = []; let cur = null, auto = 0;
   text.replace(/\r/g, '').split('\n').forEach((raw, li) => {
     const t = raw.trim(); const h = t.match(/^\[(.+?)\]$/);
-    if (h) { cur = { name: h[1].trim(), type: secType(h[1]), lines: [] }; secs.push(cur); return; }
+    if (h) { cur = { name: h[1].trim(), type: secType(h[1]), lines: [], hl: li }; secs.push(cur); return; }
     if (!t) { if (cur && cur.lines.length) cur = null; return; }
-    if (!cur) { auto++; cur = { name: 'Teil ' + auto, type: 'Teil ' + auto, lines: [] }; secs.push(cur); }
-    cur.lines.push(mkLine(t, li, lang));
+    const l = mkLine(t, li, lang);
+    if (!l.words.length) { const p = cur && cur.lines[cur.lines.length - 1]; if (p) p.ad.push(...l.ad); return; } // reine Ad-lib-Zeile
+    if (!cur) { auto++; cur = { name: 'Teil ' + auto, type: 'Teil ' + auto, lines: [], hl: -1 }; secs.push(cur); }
+    cur.lines.push(l);
   });
   return secs;
 }
@@ -161,12 +170,506 @@ export function klangLine(l, lang, prevKey, dense) {
   return k;
 }
 
-/* ---------- Gesamtanalyse ---------- */
-const CLICHE = {
-  de: [['herz', 'schmerz'], ['liebe', 'triebe'], ['sonne', 'wonne'], ['feuer', 'abenteuer'], ['nacht', 'gemacht'], ['tränen', 'sehnen'], ['zeit', 'ewigkeit'], ['allein', 'sein']],
-  en: [['fire', 'desire'], ['heart', 'apart'], ['love', 'above'], ['heart', 'start'], ['night', 'light'], ['baby', 'maybe'], ['eyes', 'skies'], ['pain', 'rain'], ['soul', 'whole'], ['forever', 'together']],
+/* ---------- Vokalfolgen: mehrsilbige Reime und Reimdichte ---------- */
+// Jede Silbe wird auf einen Vokal-Laut abgebildet; '@' ist ein unbetonter Murmelvokal (-e, -en, -er, be-, ge- …).
+const DE_V = { äu: 'Y', eu: 'Y', ei: 'W', ai: 'W', ey: 'W', ay: 'W', au: 'U', ie: 'i', aa: 'a', ee: 'e', oo: 'o', ä: 'e', y: 'ü' };
+function vseqDe(s) {
+  const gs = [...s.matchAll(GROUP.de)], out = gs.map(g => DE_V[g[0]] || g[0]);
+  if (gs.length > 1) {
+    const L = gs[gs.length - 1];
+    if (L[0] === 'e' && /^(n|r|l|m|s|t|nd|rn|ln|rs|ns)?$/.test(s.slice(L.index + 1))) out[out.length - 1] = '@';
+    if (gs[0][0] === 'e' && /^(be|ge|ver|zer|er)(?=[^aeiouäöü])/.test(s)) out[0] = '@';
+  }
+  return out;
+}
+// Englisch: grobe Aussprache-Regeln plus Ausnahmen für häufige Wörter
+const EN_X = {
+  love: 'UH', above: ['@', 'UH'], glove: 'UH', shove: 'UH', come: 'UH', some: 'UH', done: 'UH', none: 'UH', one: 'UH', once: 'UH', become: ['IH', 'UH'], someone: ['UH', 'UH'],
+  have: 'AE', give: 'IH', live: 'IH', move: 'UU', prove: 'UU', lose: 'UU', whose: 'UU', do: 'UU', to: 'UU', two: 'UU', who: 'UU', you: 'UU', your: 'OR', youre: 'OR',
+  are: 'AR', were: 'ER', there: 'EH', where: 'EH', their: 'EH', theyre: 'EH', here: 'IR', the: '@', a: '@', of: 'UH', what: 'UH', was: 'UH', from: 'UH',
+  could: 'UU', would: 'UU', should: 'UU', said: 'EH', says: 'EH', again: ['@', 'EH'], been: 'IH', eye: 'AI', eyes: 'AI', i: 'AI', im: 'AI', ive: 'AI', id: 'AI',
+  dont: 'OU', wont: 'OU', cant: 'AE', aint: 'EI', dead: 'EH', head: 'EH', bread: 'EH', breath: 'EH', heart: 'AR', heard: 'ER', learn: 'ER', earth: 'ER', great: 'EI', break: 'EI',
+  friend: 'EH', friends: 'EH', blood: 'UH', flood: 'UH', door: 'OR', floor: 'OR', four: 'OR', pour: 'OR', soul: 'OU', though: 'OU', through: 'UU', thought: 'AO', brought: 'AO',
+  fought: 'AO', caught: 'AO', enough: ['@', 'UH'], tough: 'UH', rough: 'UH', touch: 'UH', young: 'UH', own: 'OU', known: 'OU', grown: 'OU', shown: 'OU', blown: 'OU', thrown: 'OU',
+  tonight: ['@', 'AI'], today: ['@', 'EI'], tomorrow: ['@', 'O', 'OU'], together: ['@', 'EH', '@'], forever: ['@', 'EH', '@'], before: ['IH', 'OR'], inside: ['IH', 'AI'],
+  outside: ['AU', 'AI'], myself: ['AI', 'EH'], yourself: ['OR', 'EH'], about: ['@', 'AU'], around: ['@', 'AU'], because: ['IH', 'AO'], never: ['EH', '@'], every: ['EH', 'II'],
+  bowl: 'OU', gone: 'O', want: 'O', watch: 'O', war: 'OR', warm: 'OR', word: 'ER', words: 'ER', world: 'ER', work: 'ER', worse: 'ER', worth: 'ER', worst: 'ER', alone: ['@', 'OU'], away: ['@', 'EI'],
 };
+const EN_LONG = { a: 'EI', e: 'II', i: 'AI', o: 'OU', u: 'UU', y: 'AI' }, EN_LONG_R = { a: 'EH', e: 'IR', i: 'AI', o: 'OR', u: 'UU', y: 'AI' }, EN_SHORT = { a: 'AE', e: 'EH', i: 'IH', o: 'O', u: 'UH', y: 'IH' };
+function vseqEn(s) {
+  if (EN_X[s]) return [].concat(EN_X[s]);
+  const gs = [...s.matchAll(/[aeiouy]+/g)].map(m => ({ g: m[0], at: m.index }));
+  if (gs.length && gs[0].at === 0 && gs[0].g.length > 1 && gs[0].g[0] === 'y') { gs[0].g = gs[0].g.slice(1); gs[0].at = 1; } // y als Konsonant: you, yes
+  let magic = null; // stummes e macht den Vokal davor lang: made, fire, named
+  if (gs.length > 1) {
+    const L = gs[gs.length - 1], P = gs[gs.length - 2], tail = s.slice(L.at + 1), mid = s.slice(P.at + P.g.length, L.at);
+    if (L.g === 'e' && /^(|s|d)$/.test(tail) && P.g.length === 1 && /^([^aeiouy]|th)$/.test(mid)) magic = { P, r: mid === 'r' };
+    if (L.g === 'e' && (tail === '' || (tail === 's' && !/(s|z|x|sh|ch|g|c)$/.test(s.slice(0, L.at))) || (tail === 'd' && !/[td]$/.test(s.slice(0, L.at))))) gs.pop();
+  }
+  const multi = gs.length > 1;
+  return gs.map((x, k) => {
+    const g = x.g, after = s.slice(x.at + g.length), last = k === gs.length - 1;
+    if (magic && x === magic.P) return (magic.r ? EN_LONG_R : EN_LONG)[g] || 'EH';
+    if (g.length === 1 && /^[tsc]ion/.test(after)) return EN_LONG[g] === 'AI' ? 'IH' : EN_LONG[g];
+    if (multi && last && /^(io|ia|ou|e|a)$/.test(g) && /^(n|ns|s|l|ls|r|rs|d|st)?$/.test(after) && !(g === 'a' && after)) return '@';
+    if (g === 'i' && after.startsWith('gh')) return 'AI';
+    if (/^(ee|ea)$/.test(g)) return after.startsWith('r') ? 'IR' : 'II';
+    if (g === 'ei') return 'II';
+    if (g === 'ie') return !after && !multi ? 'AI' : 'II';
+    if (/^(ai|ay)$/.test(g)) return after.startsWith('r') ? 'EH' : 'EI';
+    if (g === 'ey') return multi && last ? 'II' : 'EI';
+    if (g === 'au') return 'AO';
+    if (g === 'oa') return 'OU';
+    if (/^(oo|ue|ui|eu)$/.test(g)) return after.startsWith('r') ? 'OR' : 'UU';
+    if (/^(oi|oy)$/.test(g)) return 'OI';
+    if (g === 'ou') return /^ld/.test(after) ? 'UU' : 'AU';
+    if (g === 'e') { if (/^w/.test(after)) return 'UU'; if (/^r(?![aeiouy])/.test(after)) return 'ER'; if (!multi && !after) return 'II'; return 'EH'; }
+    if (g === 'a') { if (multi && x.at === 0 && /^([^aeiouy][aeiouy]|w)/.test(after)) return '@'; if (/^r/.test(after)) return 'AR'; if (/^(ll|lk|lt|w)/.test(after)) return 'AO'; return 'AE'; }
+    if (g === 'i') { if (/^(nd|ld)/.test(after)) return 'AI'; if (/^r(?![aeiouy])/.test(after)) return 'ER'; return 'IH'; }
+    if (g === 'o') {
+      if (/^w/.test(after)) return /^ws?$/.test(after) && !/^(now|how|wow|cow|vow|brow|plow|chow)s?$/.test(s) ? 'OU' : 'AU';
+      if (/^(ld|lt|ll)/.test(after)) return 'OU'; if (/^r/.test(after)) return 'OR'; if (!after) return 'OU'; return 'O';
+    }
+    if (g === 'u') return /^r(?![aeiouy])/.test(after) ? 'ER' : 'UH';
+    if (g === 'y') return !multi ? 'AI' : last ? 'II' : 'IH';
+    return EN_SHORT[g[0]] || 'EH';
+  });
+}
+/** Vokal-Laute eines Wortes, eine Silbe pro Eintrag. */
+export function vseq(w, lang) {
+  const s = norm(w).replace(lang === 'en' ? /[^a-z]/g : /[^a-zäöüß]/g, ''); if (!s) return [];
+  return lang === 'en' ? vseqEn(s) : vseqDe(s);
+}
 
+/**
+ * Reimdichte (angelehnt an Malmi u. a., „DopeLearning“): Für jedes Inhaltswort die längste Folge gleicher Vokale,
+ * die an seinem Ende aufhört und an einem anderen Wortende in den 15 Silben davor ebenfalls – über Wortgrenzen hinweg.
+ * d = Mittelwert über alle Inhaltswörter; multi = Stellen mit mindestens zwei gleichen vollen Vokalen (Mehrsilber).
+ */
+export function rhymeDensity(lines, lang) {
+  const V = [], E = [];
+  lines.forEach(l => l.words.forEach(x => {
+    const s = vseq(x.w, lang); if (!s.length) return; s.forEach(v => V.push(v));
+    E.push({ e: V.length - 1, n: norm(x.w), i: l.i, w: x.w, f: FUNC[lang].has(norm(x.w)) });
+  }));
+  let sum = 0, cnt = 0; const multi = [];
+  E.forEach((we, k) => {
+    if (we.f) return; cnt++; let best = 0, bj = -1;
+    for (let j = k - 1; j >= 0 && we.e - E[j].e <= 15; j--) {
+      const o = E[j]; if (o.f || o.n === we.n || o.e === we.e) continue;
+      let a = we.e, b = o.e, c = 0;
+      while (b >= 0 && a > o.e && V[a] === V[b]) { if (V[a] !== '@') c++; a--; b--; }
+      if (c > best) { best = c; bj = j; }
+    }
+    sum += best; if (best >= 2) multi.push({ i: we.i, w: we.w, to: E[bj].w, j: E[bj].i, n: best });
+  });
+  return { d: cnt ? sum / cnt : 0, multi, n: cnt };
+}
+
+/** Harte Anlaute auf betonten Silben (p, t, k, b, d, g …) und Anteil einsilbiger Inhaltswörter. */
+export function punchOf(lines, lang) {
+  let st = 0, pl = 0, mono = 0;
+  lines.forEach(l => l.words.forEach(x => {
+    const k = x.st.indexOf(1); if (k < 0) return;
+    const s = x.w.toLowerCase(), gs = [...s.matchAll(GROUP[lang])]; if (!gs.length) return;
+    const g = gs[Math.min(k, gs.length - 1)], prev = k > 0 && gs[k - 1] ? gs[k - 1].index + gs[k - 1][0].length : 0;
+    st++; if (x.n === 1) mono++;
+    if ((lang === 'de' ? /[ptkbdgqxz]|c(?![hei])/ : /[ptkbdgqx]|c(?![hei])/).test(s.slice(prev, g.index))) pl++;
+  }));
+  return { plos: st ? pl / st : 0, mono: st ? mono / st : 0, n: st };
+}
+
+/* ---------- Sinn & KI-Vibe ---------- */
+const RX = s => new RegExp('^(?:' + s.trim().split(/\s+/).join('|') + ')$', 'u');
+// Wortlisten: ai = typisch für generierte Texte, mild = abgegriffen, abs = abstrakt, emo = benanntes Gefühl,
+// pers = Verben, mit denen Abstraktes „handelt“, con = Dinge und Orte, num = Zahlen, Tage, Monate.
+export const LEX = {
+  de: {
+    ai: RX(`flüster\\w* echo\\w* sternen\\w* neon\\w* samt\\w* phönix ewigkeit\\w* unendlich\\w* grenzenlos\\w* symphonie\\w* sinfonie\\w* labyrinth\\w* kaleidoskop\\w* silhouette\\w*
+      schwerelos\\w* zeitlos\\w* entfach\\w* schimmer\\w* funkel\\w* magie magisch\\w* mondlicht\\w* dunkelheit firmament\\w* ozean\\w* seelen\\w* sternenstaub mystisch\\w* ätherisch\\w*`),
+    mild: RX(`schatten\\w* scherben zerbroch\\w* glut asche flamme\\w* horizont\\w* herzschlag\\w* abgrund\\w* leere seele sehnsucht dämon\\w* ketten narbe\\w* sturm stürme
+      flügel\\w* wunder träume traum sterne finsternis`),
+    abs: RX(`liebe hoffnung freiheit wahrheit sehnsucht schmerz\\w* angst ängste trauer glück leid seele\\w* traum träume ewigkeit schicksal zukunft vergangenheit sinn leben tod hass
+      mut kraft stärke frieden chaos leere dunkelheit finsternis zeit gefühl\\w* gedanke\\w* erinnerung\\w* wut verzweiflung einsamkeit vertrauen existenz realität wahnsinn
+      unendlichkeit glaube\\w* qual\\w* sünde\\w* erlösung macht stille hölle`),
+    emo: RX(`traurig\\w* glücklich\\w* einsam\\w* wütend\\w* verzweifelt\\w* verletzt\\w* verloren\\w* ängstlich\\w* hilflos\\w* gebrochen\\w* enttäuscht\\w* unglücklich\\w*
+      depressiv\\w* hoffnungslos\\w* leer leeres leerer leeren`),
+    pers: RX(`flüstert\\w* schreit schreien ruft rufen singt singen tanzt tanzen weint weinen spricht sprechen atmet atmen haucht umarmt umarmen küsst lächelt erwacht frisst`),
+    con: RX(`auto\\w* bahn\\w* bus zug züge straße\\w* ampel\\w* tankstelle\\w* küche\\w* tisch\\w* stuhl bett\\w* sofa couch fenster tür\\w* treppe\\w* treppenhaus flur keller
+      dach\\w* balkon garten wand wände boden decke spiegel\\w* handy\\w* telefon\\w* display bildschirm laptop radio\\w* fernseher lampe\\w* kerze\\w* feuerzeug\\w*
+      zigarette\\w* kippe\\w* glas gläser flasche\\w* bier\\w* kaffee\\w* tee wein\\w* brot teller messer gabel löffel jacke\\w* mantel schuh\\w* hemd shirt hoodie mütze ring
+      schlüssel\\w* tasche\\w* koffer rucksack zimmer wohnung\\w* hof park parkplatz kiosk supermarkt späti bahnhof\\w* gleis\\w* brücke\\w* fluss see meer strand wald feld
+      berg\\w* regen schnee nebel asphalt beton rost staub knochen zähne haut hände hand finger nacken lunge\\w* rippen bauch kiefer stirn taxi kühlschrank sneaker\\w*
+      zahnbürste aschenbecher\\w* parka laken tapete\\w* kassette\\w* vinyl lautsprecher\\w* kopfhörer\\w* mikro\\w* bühne\\w* proberaum\\w* van hotel\\w* motel bar club\\w*
+      kneipe\\w* schule\\w* büro\\w* krankenhaus\\w* friedhof\\w* kirche\\w* zigaretten pille\\w* tabletten spritze\\w* rasierklinge\\w* nadel\\w* kette\\w* uhr`),
+    num: RX(`zwei drei vier fünf sechs sieben acht neun zehn elf zwölf zwanzig dreißig vierzig fünfzig hundert tausend montag\\w* dienstag\\w* mittwoch\\w* donnerstag\\w*
+      freitag\\w* samstag\\w* sonntag\\w* januar februar märz april juni juli august september oktober november dezember silvester`),
+    sim: /(^|[^\p{L}])wie (ein|eine|einen|einem|einer)(?![\p{L}])/giu,
+  },
+  en: {
+    ai: RX(`whisper\\w* echo echoes echoed echoing shatter\\w* ignit\\w* embrac\\w* tapestr\\w* symphon\\w* neon velvet crimson ember\\w* solace ethereal linger\\w* cascad\\w*
+      beacon\\w* resilien\\w* journey\\w* realm\\w* testament kaleidoscope\\w* labyrinth\\w* serenade\\w* enigma\\w* celestial luminous radiant unravel\\w* unspoken
+      silhouette\\w* starlight moonlight stardust dreamscape\\w* euphori\\w* serenity wildfire\\w* phoenix eternity infinite everlasting`),
+    mild: RX(`horizon\\w* endless eternal fleeting fragile heartbeat\\w* destiny fate shadow\\w* darkness ashes flame\\w* scars soul souls melody chains demons storm\\w* wings
+      dreams tears abyss void stars`),
+    abs: RX(`love hope freedom truth pain fear sorrow grief joy happiness soul souls dream dreams destiny fate future past life death hate hatred courage strength weakness
+      peace chaos emptiness darkness time feelings thoughts memories memory rage despair loneliness trust faith existence reality madness eternity glory power purpose
+      meaning misery agony sin salvation redemption silence hell`),
+    emo: RX(`sad sadness happy lonely angry hopeless hurt broken empty lost numb afraid scared helpless depressed miserable heartbroken devastated`),
+    pers: RX(`whisper whispers whispered screams calls sings dances cries speaks breathes weeps embraces holds kisses smiles wakes`),
+    con: RX(`car cars bus train street streets road highway kitchen table chair bed couch sofa window windows door doors stairs stairwell hallway basement roof porch garden
+      yard wall walls floor ceiling mirror phone phones screen laptop radio tv lamp candle lighter cigarette cigarettes glass bottle bottles beer coffee tea wine bread plate
+      knife fork spoon jacket coat shoes sneakers shirt hoodie ring keys bag suitcase backpack room apartment house park bench store parking station bridge river lake sea
+      beach forest field mountain rain snow fog asphalt concrete rust dust bones teeth skin hands fingers lungs ribs jaw motel hotel bar club van truck cab taxi subway
+      bathroom sink fridge pillow sheets ashtray tape vinyl speakers headphones stage school office hospital church graveyard pills needle razor watch`),
+    num: RX(`two three four five six seven eight nine ten eleven twelve twenty thirty forty fifty hundred thousand monday mondays tuesday wednesday thursday friday fridays
+      saturday sunday january february april june july august september october november december oclock`),
+    sim: /(^|[^\p{L}])like (a|an)(?![\p{L}])/giu,
+  },
+};
+const EN_VAGUE = new Set('heart hearts mind world way life side fault own eyes head name time place best last first only'.split(' '));
+const PRX = s => new RegExp('(^|[^\\p{L}\\p{N}])(' + s + ')(?![\\p{L}\\p{N}])', 'giu');
+// Fertige Floskeln mit Gewicht (3 = klingt sofort nach Baukasten, 1 = Genre-Standard, abgenutzt)
+const PHR = {
+  de: [
+    ['aus der asche|wie (ein )?phönix', 3], ['herz aus (gold|stein|glas)', 3], ['(die |meine |unsere |alle )?ketten (sprengen|brechen|zerreißen|gesprengt)', 3],
+    ['feuer in (mir|uns|meinem herzen|deinen augen)', 3], ['seele (brennt|in flammen|schreit|blutet)', 3], ['hand in hand', 2], ['(gemeinsam|zusammen) sind wir', 3],
+    ['wir sind (unbesiegbar|unzerbrechlich|unsterblich|eins|das feuer)', 3], ['(niemals|nie) aufgeben|gib niemals auf', 3], ['unter (den|dem) sternen\\p{L}*', 2],
+    ['im neonlicht', 3], ['tanz\\p{L}* im regen', 3], ['(meine|innere|inneren|unsere) dämonen', 2], ['die stimmen in meinem kopf', 2], ['das gewicht der welt', 3],
+    ['in einer welt (voller|aus|in der|ohne)', 3], ['hier stehe? ich', 2], ['zerbrochene\\p{L}* (träume|herz\\p{L}*|flügel)', 3], ['stumme\\p{L}* schrei\\p{L}*', 3],
+    ['(endlose|ewige)\\p{L}* nacht', 2], ['kein (weg )?zurück', 2], ['mein flow|meine (reime|bars|zeilen) (sind|ist)', 2], ['am mic(ro)?', 2],
+    ['(von )?ganz unten|auf dem weg nach oben', 2], ['feuer und flamme', 3], ['bis ans ende der welt', 3], ['die welt gehört (uns|mir)', 2], ['für immer und ewig', 2],
+    ['(die )?zeit (steht|stand|bleibt) (still|stehen)', 3], ['durch die (dunkelheit|finsternis)', 3], ['(verloren|allein) in der (dunkelheit|leere|finsternis)', 3],
+    ['licht (in|am ende) (der|des) (dunkelheit|tunnels)', 3], ['ich kann nicht (mehr )?atmen', 1], ['in tausend (stücke|scherben)', 2],
+    ['(mein|dein) herz (bricht|zerbricht|blutet|brennt)', 2], ['reiß\\p{L}* mich (in stücke|auseinander)', 1], ['der sturm in mir|ruhe vor dem sturm', 2],
+    ['ein schatten (meiner|seiner|ihrer) selbst', 3], ['flügel ausbreiten|breite meine flügel', 3], ['tief in mir', 1],
+  ],
+  en: [
+    ['(rise )?from the ashes|like a phoenix', 3], ['heart of (gold|stone|glass)', 3], ['set (me|us|you) free', 2], ['break(ing)? (the|these|my|our|your) chains', 3],
+    ['lights? (in|of) the dark(ness)?', 3], ['danc(e|ing) (in|with) the (rain|flames|stars|shadows|fire)', 3], ["(we|i)('ll| will)? never (fall|give up|surrender|back down|be broken)", 3],
+    ['together we (stand|rise|fight|are)', 3], ['hand in hand', 2], ['chas(e|ing) (my |the |our |your )?dreams?', 3], ['find (my|our) way', 2], ['stand(ing)? tall', 2],
+    ['against all odds', 3], ['(the )?fire (inside|within)', 3], ['demons (inside|within)|(inner|my|our) demons', 2], ['shattered (dreams|heart|pieces|glass|soul)', 3],
+    ['neon (lights?|signs?|glow|dreams?)', 3], ['under the (stars|moonlight|neon)', 2], ['city lights', 2], ['endless (night|sky|road)', 2], ['midnight (sky|hour|city|rain)', 2],
+    ['silent (screams?|tears)', 3], ['broken wings|spread (my|your) wings|wings to fly', 3], ['(soul|heart) (on|of) fire', 3], ['burning bright', 3], ['stars align', 3],
+    ['whispers? (in|of) the (dark|wind|night)', 3], ['echo(es)? of (the past|my|your|our|a)', 3], ['fragments of', 3], ['the weight of the world', 3],
+    ['(i am|im|we are|were) the (storm|fire|thunder|flame)', 3], ['here i stand', 2], ['in a world (where|of|that|full)', 3], ['spit(ting)? (fire|bars|flames)', 2],
+    ['on the mic', 2], ['my (flow|rhymes|bars) (is|are|so)', 2], ['this beat', 1], ['from the bottom to the top', 2], ['never back down', 3], ['no (turning|going) back', 2],
+    ['we are (one|unstoppable|unbreakable|alive)', 3], ['(the )?voices in my head', 2], ['(lost|alone) in the (dark|darkness|void|abyss)', 3],
+    ['drown(ing)? in (my|the|this) (pain|sorrow|tears)', 3], ['tear(s|ing)? (me|us) apart', 1], ['fall(ing)? apart', 1], ['(my|this) (heart|soul) (is|was) (broken|shattered|bleeding)', 2],
+    ["i can'?t breathe", 1], ['the end of (the )?(world|time)', 2], ['(time|the clock) (stands|stood) still', 3], ['deep inside', 1],
+  ],
+};
+const PHRX = { de: PHR.de.map(([s, w]) => [PRX(s), w]), en: PHR.en.map(([s, w]) => [PRX(s), w]) };
+const CLICHE = {
+  de: [['herz', 'schmerz'], ['liebe', 'triebe'], ['sonne', 'wonne'], ['feuer', 'abenteuer'], ['nacht', 'gemacht'], ['tränen', 'sehnen'], ['zeit', 'ewigkeit'], ['allein', 'sein'],
+    ['licht', 'nicht'], ['licht', 'gesicht'], ['sterne', 'ferne'], ['leben', 'geben'], ['leben', 'schweben'], ['traum', 'raum'], ['glut', 'blut'], ['blut', 'wut'], ['wut', 'mut'],
+    ['frei', 'vorbei'], ['schrei', 'frei'], ['hand', 'land'], ['welt', 'fällt'], ['nacht', 'macht'], ['kalt', 'halt'], ['zeit', 'bereit'], ['schein', 'sein'], ['herz', 'schwarz']],
+  en: [['fire', 'desire'], ['heart', 'apart'], ['love', 'above'], ['heart', 'start'], ['night', 'light'], ['baby', 'maybe'], ['eyes', 'skies'], ['pain', 'rain'], ['soul', 'whole'],
+    ['forever', 'together'], ['inside', 'die'], ['inside', 'alive'], ['alive', 'survive'], ['fall', 'all'], ['lies', 'eyes'], ['lies', 'disguise'], ['pain', 'insane'],
+    ['pain', 'vein'], ['away', 'decay'], ['away', 'stay'], ['true', 'you'], ['time', 'mind'], ['bleed', 'need'], ['dead', 'head'], ['blame', 'same'], ['name', 'flame'],
+    ['cold', 'hold'], ['sky', 'fly'], ['high', 'sky'], ['real', 'feel'], ['tonight', 'light'], ['me', 'free'], ['alone', 'home'], ['stone', 'alone']],
+};
+// Fragen, die das Eigene aus dir herausholen (statt eine Ersatzzeile vorzugeben)
+const QUEST = [
+  [/^(schatten|shadow)/, 'Wessen Schatten, wo genau? Was wirft ihn: eine Laterne, ein Kran, ein Mensch?'],
+  [/^neon/, 'Welches Schild leuchtet da wirklich, und was steht drauf?'],
+  [/^echo/, 'Welcher Satz hallt nach? Schreib ihn wörtlich hin.'],
+  [/^(stern|star)/, 'Was siehst du nachts wirklich: Kräne, Flugzeuge, Straßenlaternen?'],
+  [/^(dämon|demon)/, 'Wie heißt der Dämon im echten Leben: eine Gewohnheit, ein Mensch, ein Ort?'],
+  [/^(kette|chain)/, 'Was hält dich konkret fest: ein Vertrag, eine Wohnung, eine Nummer im Handy?'],
+  [/^(asche|flamm|glut|ash|flame|ember|wildfire|phönix|phoenix)/, 'Was brennt wirklich: eine Zigarette, ein Brief, die Herdplatte?'],
+  [/^(narbe|scar)/, 'Woher genau stammt die Narbe? Ein Ort, ein Datum, ein Satz.'],
+  [/^(seele|herz|soul|heart)/, 'Zeig es am Körper: Was machen Hände, Magen, Kiefer in dem Moment?'],
+  [/^(leere|dunkel|finster|abgrund|void|abyss|dark)/, 'Wie sieht der Raum aus, in dem du dich so fühlst? Ein Gegenstand reicht.'],
+  [/^(sturm|stürm|storm)/, 'Welches Wetter ist draußen wirklich, welches Geräusch hörst du?'],
+  [/^(flüster|whisper)/, 'Wer flüstert was? Schreib den Satz wörtlich.'],
+  [/^(zerbr|scherb|shatter)/, 'Was ist wirklich kaputtgegangen, und wann?'],
+  [/^(ewig|unendlich|zeitlos|endless|eternal|eternity|infinite|everlasting)/, 'Wie lange wirklich? Eine echte Zahl schlägt „ewig“.'],
+  [/^(traum|träum|dream)/, 'Welcher Traum genau: ein Ort, ein Job, ein Mensch?'],
+  [/^(flügel|wing)/, 'Wohin genau willst du? Ein echter Ort ist stärker als Flügel.'],
+  [/^(horizont|horizon|ozean|ocean)/, 'Was liegt wirklich vor dir, wenn du aus dem Fenster schaust?'],
+];
+const QCAT = {
+  ai: 'Klingt nach Baukasten. Was hast du an der Stelle wirklich gesehen, gehört, gerochen?',
+  mild: 'Oft gehört. Hast du ein eigenes Bild dafür, das nur in deiner Geschichte vorkommt?',
+  phr: 'Fertige Floskel. Sag es so, wie du es einem Freund am Telefon erzählen würdest.',
+  emo: 'Zeig das Gefühl, statt es zu benennen: Was tust du in dem Moment, was liegt vor dir?',
+  pers: 'Ein Abstraktum, das handelt, klingt generiert. Wer oder was macht das wirklich?',
+  rhy: 'Abgegriffener Reim. Probier einen unreinen oder mehrsilbigen Reim.',
+  sim: 'Viele „wie ein …“-Vergleiche. Streich die Hälfte und sag es direkt.',
+};
+export const VCAT = { phr: 'Floskel', ai: 'KI-typisches Wort', mild: 'Abgegriffen', pers: 'Abstraktes handelt', emo: 'Gefühl benannt', rhy: 'Klischee-Reim', sim: 'Vergleiche gehäuft' };
+function quest(cat, t) { if (cat === 'ai' || cat === 'mild' || cat === 'phr') { const w = norm(String(t).split(/\s+/).find(x => QUEST.some(([re]) => re.test(norm(x)))) || ''); const q = w && QUEST.find(([re]) => re.test(w)); if (q) return q[1]; } return QCAT[cat] || ''; }
+
+/** Markierungen einer Zeile: Floskeln, KI-Wörter, Abstrakta, Gefühlswörter, konkrete Details. at/len beziehen sich auf l.text. */
+export function lexLine(l, lang) {
+  const X = LEX[lang] || LEX.de, low = l.text.toLowerCase().replace(/’/g, "'"), marks = [], used = [], f = { abs: 0, emo: 0, con: 0 };
+  for (const [re, w] of PHRX[lang] || []) {
+    re.lastIndex = 0; let m;
+    while ((m = re.exec(low))) { const at = m.index + m[1].length, len = m[2].length; marks.push({ at, len, cat: 'phr', w, t: l.text.substr(at, len) }); used.push([at, at + len]); if (re.lastIndex <= m.index) re.lastIndex = m.index + 1; }
+  }
+  const inP = (a, b) => used.some(([x, y]) => a < y && b > x), W = l.words;
+  W.forEach((x, i) => {
+    const w = norm(x.w), a = x.at, b = x.at + x.w.length; let cat = null, wt = 0;
+    x.abs = X.abs.test(w); if (x.abs) f.abs++;
+    if (!inP(a, b)) { if (X.ai.test(w)) { cat = 'ai'; wt = 2; } else if (X.mild.test(w)) { cat = 'mild'; wt = 1; } else if (X.emo.test(w)) { cat = 'emo'; wt = 0.5; f.emo++; } }
+    // konkret: Liste, Zahl, Name; Deutsch zusätzlich großgeschriebene Substantive ohne Abstrakt-Endung, Englisch Besitz („my phone“)
+    const mid = i > 0 && !/[.!?:]\s*$/.test(l.text.slice(0, a)), plain = !x.abs && !X.ai.test(w) && !X.mild.test(w) && !FUNC[lang].has(w), pw = i > 0 ? norm(W[i - 1].w) : '';
+    x.con = X.con.test(w) || X.num.test(w) || /\d/.test(w)
+      || (lang === 'de' && mid && plain && /^\p{Lu}/u.test(x.w) && !/(heit|keit|ung|ion|tät|nis|schaft|tum|ismus|ie|nz)$/.test(w))
+      || (lang === 'en' && mid && /^\p{Lu}/u.test(x.w) && !/^I($|'|’)/.test(x.w))
+      || (lang === 'en' && plain && /^(my|your|his|her|our|their)$/.test(pw) && !EN_VAGUE.has(w) && !/(ness|ity|tion|ment|ship|dom|ism|ance|ence|ing|ed|ly)$/.test(w));
+    if (x.con) { f.con++; if (!cat) cat = 'con'; }
+    if (cat) marks.push({ at: a, len: b - a, cat, w: wt, t: x.w });
+  });
+  // Personifikation: Abstraktum + handelndes Verb („die Stille schreit“, „hope whispers“, „schreit die Wut“)
+  W.forEach((x, i) => {
+    if (!x.abs) return;
+    for (let d = 1; d <= 2; d++) {
+      const v = W[i + d], u = W[i - d], gap = d === 2 ? W[i + 1] : null, gapU = d === 2 ? W[i - 1] : null; let p = null;
+      if (v && X.pers.test(norm(v.w)) && !(gap && FUNC[lang].has(norm(gap.w)))) p = v;
+      else if (lang === 'de' && u && X.pers.test(norm(u.w)) && /t$/.test(norm(u.w)) && !(gapU && !FUNC.de.has(norm(gapU.w)))) p = u;
+      if (p) { const a = Math.min(x.at, p.at), b = Math.max(x.at + x.w.length, p.at + p.w.length); marks.push({ at: a, len: b - a, cat: 'pers', w: 2, t: l.text.slice(a, b) }); break; }
+    }
+  });
+  marks.forEach(m => { if (m.w) m.q = quest(m.cat, m.t); });
+  return { marks, f };
+}
+
+/** KI-Vibe und Sinn über den ganzen Song: Punktzahl 0–100 (niedrig ist gut), Treffer mit Frage, Anteil konkreter Zeilen. */
+export function vibeOf(secs, flat, lang) {
+  const hits = []; let W = 0, n = 0, con = 0, abs = 0, emo = 0, sim = 0;
+  secs.forEach(sec => { if (sec.repeat) return; sec.lines.forEach((l, k) => {
+    n++; if (l.lx.f.con) con++; abs += l.lx.f.abs; emo += l.lx.f.emo;
+    l.lx.marks.forEach(m => { if (!m.w) return; W += m.w; hits.push({ i: l.i, cat: m.cat, t: m.t, w: m.w, q: m.q, where: `${sec.name}, Z. ${k + 1}` }); });
+    sim += [...l.text.matchAll(LEX[lang].sim)].length;
+  }); });
+  const ends = {}; flat.forEach(l => { if (l.end) (ends[norm(l.end)] = ends[norm(l.end)] || []).push(l.i); });
+  (CLICHE[lang] || []).forEach(([a, b]) => { if (ends[a] && ends[b]) { W += 2; hits.push({ i: ends[b][0], cat: 'rhy', t: `${a} / ${b}`, w: 2, q: QCAT.rhy, where: 'Zeilenenden' }); } });
+  if (n && sim >= 3 && sim / n > 0.15) { const x = Math.max(1, Math.round(sim - n * 0.1)); W += x; hits.push({ cat: 'sim', t: `${sim}× „${lang === 'en' ? 'like a' : 'wie ein'} …“`, w: x, q: QCAT.sim, where: 'ganzer Song' }); }
+  const score = n ? Math.min(100, Math.round((100 * W) / (n * 0.6 + 2))) : 0;
+  return { score, level: score < 20 ? 'niedrig' : score < 50 ? 'mittel' : 'hoch', hits, n, con: n ? con / n : 0, abs: n ? abs / n : 0, emo: n ? emo / n : 0, sim };
+}
+
+/* ---------- Genres und Messlatte ---------- */
+export const GENRES = {
+  metalcore: {
+    name: 'Modern Metalcore', short: 'Metalcore', refs: 'Architects, Bad Omens, Spiritbox, Polaris, Annisokay', bars: 2,
+    line: 'Gescreamte Strophen mit Punch, ein cleaner Refrain, der wie eine Befreiung klingt, und ein Breakdown mit einer Zeile, die der Pit zurückschreit.',
+    coach: 'Modern Metalcore. Auf Top-Niveau: persönliche, spezifische Themen (Psyche, Beziehungen, Verlust, Sucht) in direkter Sprache; gescreamte Strophen mit kurzen, perkussiven Wörtern und harten Konsonanten auf den Schlägen; ein cleaner Refrain mit wenigen Silben, offenen Vokalen auf langen Tönen und einer klaren Kernzeile; ein Breakdown mit einer zitierbaren Callout-Zeile (höchstens 6–8 Silben). Typische Schwächen: generische Bilder wie Dämonen, Asche, Abgrund, Ketten; Pathos ohne Situation; Refrains, die nur Gefühle benennen.',
+    dens: { v: [1, 2.5], c: [0.5, 1.4] }, hookMax: 10, rep: 0.15, title: true, rhyme: 'hook',
+    crit: ['dens', 'hook', 'contrast', 'rhyme', 'sing', 'punch', 'callout', 'image', 'show', 'vibe', 'clus'], secs: ['Strophe', 'Pre-Chorus', 'Refrain', 'Bridge', 'Breakdown'],
+    tips: { sparse: 'Für gescreamte Strophen luftig. Mehr Silben auf die Schläge oder kürzere Zeilen.', dense: 'Sehr dicht für Screams. Atempausen einplanen: Füllwörter streichen, Zeilen teilen.' },
+  },
+  hardcore: {
+    name: 'Hardcore', short: 'Hardcore', refs: 'Knocked Loose, Terror, Turnstile, Hatebreed', bars: 2,
+    line: 'Kurz und direkt: Zeilen für einen Atemzug, Gang-Shouts zum Mitbrüllen, Haltung vor Poesie.',
+    coach: 'Hardcore. Auf Top-Niveau: kurze, direkte Sätze, Haltung und Ansage statt Metaphern; Ansprache an ein „du“ oder „wir“; Gang-Shouts mit 2–6 Silben, die ein ganzer Raum mitbrüllen kann; Wiederholung als Waffe; konkrete Wut über konkrete Dinge. Typische Schwächen: zu lange Zeilen, Poesie statt Punch, Floskeln wie „never back down“ oder „stand tall“.',
+    dens: { v: [1, 2.8], c: [0.5, 1.6] }, hookMax: 8, rep: 0.25, title: false, rhyme: 'free',
+    crit: ['dens', 'hook', 'punch', 'callout', 'image', 'show', 'vibe', 'clus'], secs: ['Strophe', 'Refrain', 'Breakdown', 'Bridge'],
+    tips: { sparse: 'Für Hardcore eher erzählt. Kürzere Sätze, die Schläge dichter füllen.', dense: 'Zu viel Text für einen Atemzug. Hardcore lebt von kurzen Ansagen: kürzen.' },
+  },
+  deathcore: {
+    name: 'Deathcore', short: 'Deathcore', refs: 'Lorna Shore, Whitechapel, Shadow of Intent, Thy Art Is Murder', bars: 2,
+    line: 'Brutal und bildstark: körperliche, drastische Bilder statt allgemeiner Finsternis, harte Konsonanten für Lows und Highs, ein Breakdown mit einer vernichtenden Zeile.',
+    coach: 'Deathcore. Auf Top-Niveau: drastische, körperliche und präzise Bilder (Anatomie, Verfall, Kosmos, Horror, Gewalt als Bild für Inneres) statt allgemeiner Finsternis; harte Konsonanten und dunkle Vokale (o, u) für Lows, offene Vokale für Highs; technische Silbenmuster in schnellen Parts; ein Breakdown mit einer einzigen vernichtenden Zeile. Typische Schwächen: Abgrund, Leere, Dunkelheit ohne konkretes Bild; Adjektivketten; erzwungene Reime.',
+    dens: { v: [1, 3.2], c: [0.5, 2] }, hookMax: 12, rep: 0, title: false, rhyme: 'free',
+    crit: ['dens', 'hook', 'punch', 'callout', 'image', 'show', 'vibe', 'clus'], secs: ['Strophe', 'Refrain', 'Bridge', 'Breakdown'],
+    tips: { sparse: 'Für schnelle Parts luftig. Silbenketten in Triolen oder Sechzehnteln geben Druck.', dense: 'Sehr dicht, selbst für Deathcore. Prüf, ob du das live atmen kannst.' },
+  },
+  trap: {
+    name: 'Trap', short: 'Trap', refs: 'Travis Scott, Future, Ufo361, Luciano', bars: 1,
+    line: 'Ein Hook aus wenigen Wörtern, der durch Wiederholung hängen bleibt, Parts mit Flow-Wechseln, Binnenreimen und Details aus deinem echten Leben.',
+    coach: 'Trap. Auf Top-Niveau: ein Hook aus wenigen Wörtern, der durch Wiederholung und Ad-libs hängen bleibt; Parts mit Flow-Wechseln (Triolen, Pausen, Doubletime), Binnenreimen und Details aus dem echten Leben (Orte, Marken, Zahlen, Namen); Selbstbewusstsein mit Witz und Doppeldeutigkeit. Typische Schwächen: Meta-Rap („mein Flow“, „auf dem Beat“), Angeben ohne Details, gleichförmiger Flow, Lebensweisheiten.',
+    dens: { v: [1.5, 3.5], c: [0.8, 2.2] }, hookMax: 10, rep: 0.3, title: true, rhyme: 'trap',
+    crit: ['dens', 'hook', 'contrast', 'rhyme', 'var', 'sing', 'image', 'show', 'vibe', 'clus'], secs: ['Part', 'Hook', 'Bridge', 'Outro'],
+    tips: { sparse: 'Für Trap-Parts luftig. Triolen-Flow oder Doubletime-Passagen einbauen, Pausen bewusst setzen.', dense: 'Sehr dicht. Trap lebt auch von Pausen und Ad-libs zwischen den Zeilen.' },
+  },
+  rap: {
+    name: 'Rap', short: 'Rap', refs: 'Kendrick Lamar, Eminem, Kool Savas, Kollegah', bars: 1,
+    line: 'Dichte Parts mit Mehrsilbern und Binnenreimen, Punchlines und eine klare Perspektive. Der Hook ist einfacher als die Parts.',
+    coach: 'Rap. Auf Top-Niveau: hohe Reimdichte mit Mehrsilbern über Wortgrenzen, Binnenreime, Punchlines und Wortspiele; eine klare Perspektive und Szenen mit konkreten Details; Flow-Wechsel innerhalb des Parts; ein Hook, der einfacher ist als die Parts. Typische Schwächen: Reime nur am Zeilenende, Meta-Rap über das Rappen, Lebensweisheiten statt Szenen, vorhersehbare Reimwörter.',
+    dens: { v: [2, 4], c: [1, 2.5] }, hookMax: 12, rep: 0.2, title: false, rhyme: 'rap',
+    crit: ['dens', 'rhyme', 'var', 'vocab', 'hook', 'contrast', 'image', 'show', 'vibe', 'clus'], secs: ['Part', 'Hook', 'Bridge', 'Outro'],
+    tips: { sparse: 'Für Rap-Parts luftig. Mehr Silben pro Takt, Binnenreime und Doubletime-Stellen erhöhen den Druck.', dense: 'Extrem dicht. Stark, wenn du es sauber rappen kannst, sonst Silben streichen.' },
+  },
+  pop: {
+    name: 'Pop', short: 'Pop', refs: 'Dua Lipa, Olivia Rodrigo, Taylor Swift, Nina Chuba', bars: 2,
+    line: 'Ein Refrain, den man nach einmal Hören mitsingt: kurz, wiederholt, mit dem Titel drin. Strophen gesprächig und konkret.',
+    coach: 'Pop. Auf Top-Niveau: ein Refrain, den man nach einmal Hören mitsingt (kurz, wiederholt, Titel drin, offene Vokale auf langen Tönen); Strophen gesprächig, konkret und überraschend im Detail (ein Ort, ein wörtlicher Satz, eine Uhrzeit); ein Pre-Chorus, der Spannung aufbaut; eine Wendung in der Bridge. Typische Schwächen: Klischee-Reime, Gefühlswörter statt Szenen, zu viele Silben im Refrain, Sprüche wie aus dem Kalender.',
+    dens: { v: [0.8, 2], c: [0.5, 1.5] }, hookMax: 9, rep: 0.25, title: true, rhyme: 'hook',
+    crit: ['dens', 'hook', 'contrast', 'rhyme', 'sing', 'image', 'show', 'vibe', 'clus'], secs: ['Strophe', 'Pre-Chorus', 'Refrain', 'Post-Chorus', 'Bridge'],
+    tips: { sparse: 'Sehr luftig. Gut für lange Töne, aber Strophen dürfen mehr erzählen.', dense: 'Zu dicht zum Mitsingen. Zeilen kürzen, Raum für die Melodie lassen.' },
+  },
+  '': {
+    name: 'Ohne Genre', short: 'allgemein', refs: '', bars: 2, line: 'Allgemeine Kriterien: Hook, Kontrast, Bildsprache, KI-Vibe und Stolperstellen. Wähl ein Genre für die passende Messlatte.',
+    coach: '', dens: null, hookMax: 10, rep: 0.2, title: true, rhyme: 'hook', crit: ['hook', 'contrast', 'rhyme', 'image', 'show', 'vibe', 'clus'], secs: ['Strophe', 'Pre-Chorus', 'Refrain', 'Bridge'],
+    tips: { sparse: '', dense: '' },
+  },
+};
+export const GENRE_IDS = ['metalcore', 'hardcore', 'deathcore', 'trap', 'rap', 'pop'];
+// Schwellen, kalibriert an Beispieltexten in tests/text.test.mjs
+export const LIMITS = { rdRap: 0.55, rdTrap: 0.4, multiRap: 2, multiTrap: 1, plosOk: 0.42, plosMid: 0.3 };
+
+/** Refrain-Kennzahlen: Zeilen, Silben, Wiederholung, Titel, offene Zeilenenden, Reim, Anzahl im Song. */
+export function hookOf(A, title, lang) {
+  const c = A.first.Refrain; if (!c || !c.lines.length) return null;
+  const toks = c.lines.flatMap(l => l.words.map(x => norm(x.w))), cnt = {}; toks.forEach(t => { cnt[t] = (cnt[t] || 0) + 1; });
+  const tw = norm(String(title || '')).split(/[^\p{L}\p{N}]+/u).filter(w => w.length > 2 && !FUNC[lang].has(w));
+  return {
+    sec: c, n: c.lines.length, avg: c.lines.reduce((s, l) => s + l.syl, 0) / c.lines.length,
+    rep: toks.length ? toks.filter(t => cnt[t] > 1).length / toks.length : 0, hasTitle: tw.length ? tw.every(w => toks.includes(w)) : null,
+    open: c.lines.filter(l => l.kl && l.kl.end && l.kl.end.cls === 'o').length / c.lines.length,
+    rhy: c.lines.filter(l => l.kind !== 'n').length / c.lines.length, times: A.secs.filter(s => s.type === 'Refrain').length,
+  };
+}
+
+const d1 = n => (Math.round(n * 10) / 10).toLocaleString('de-DE'), d2 = n => (Math.round(n * 100) / 100).toLocaleString('de-DE'), pc = n => Math.round(n * 100) + ' %';
+
+/**
+ * Messlatte: Kriterien, an denen sich ein Text im gewählten Genre messen lassen muss.
+ * Jedes Kriterium: {id, name, st: ok|mid|bad|na, val, why, tip, meter?: {min,max,lo,hi,v}, lines: [Zeilenindex]}.
+ */
+export function genreCheck(A, gid, o = {}) {
+  const G = GENRES[gid] || GENRES[''], lang = o.lang || 'de', bpm = +o.bpm || 0, out = [];
+  const live = A.secs.filter(s => !s.repeat && s.lines.length && !INSTR.has(s.type));
+  const verse = live.filter(s => s.type === 'Strophe' || /^Teil/.test(s.type)).flatMap(s => s.lines), all = live.flatMap(s => s.lines);
+  const V = verse.length ? verse : all, H = hookOf(A, o.title, lang), avg = L => (L.length ? L.reduce((s, l) => s + l.syl, 0) / L.length : 0);
+  const add = (id, name, st, val, x = {}) => out.push({ id, name, st, val, why: '', tip: '', lines: [], ...x });
+  const ids = L => L.map(l => l.i);
+  if (!all.length) return { G, crit: [], ok: 0, total: 0, hook: H };
+  for (const id of G.crit) {
+    if (id === 'dens') {
+      const why = `Silben pro Schlag in den Strophen. Im ${G.short} liegen sie meist bei ${d1(G.dens.v[0])} bis ${d1(G.dens.v[1])}.`;
+      if (!bpm) { add(id, 'Flow-Dichte', 'na', 'Tempo fehlt', { why, tip: 'Trag das Tempo ein oder tippe es, dann misst Textwerk die Dichte. Bei Half-Time-Beats das gezählte Tempo nehmen, z. B. 140 statt 70.' }); continue; }
+      const d = avg(V) / A.beats, [lo, hi] = G.dens.v;
+      add(id, 'Flow-Dichte', d >= lo && d <= hi ? 'ok' : d >= lo * 0.8 && d <= hi * 1.2 ? 'mid' : 'bad', `${d1(d)} Silben pro Schlag`, {
+        why, meter: { min: 0, max: 4.5, lo, hi, v: d }, tip: d < lo ? G.tips.sparse : d > hi ? G.tips.dense : 'Im typischen Bereich. Einzelne Zeilen bewusst dichter oder luftiger setzen bringt Abwechslung.',
+        lines: ids(V.filter(l => (d > hi ? l.syl / A.beats > hi : d < lo ? l.syl / A.beats < lo : false))),
+      });
+    } else if (id === 'hook') {
+      if (!H) { add(id, 'Hook', gid === 'deathcore' ? 'mid' : 'bad', 'kein Refrain markiert', { why: 'Der Teil, den man nach dem Hören noch im Kopf hat.', tip: 'Markier einen Abschnitt als [Refrain] oder [Hook]. Wiederholst du ihn, reicht ein leerer [Refrain] an der Stelle.' }); continue; }
+      const sub = [];
+      if (H.avg > G.hookMax) sub.push(`Die Zeilen haben Ø ${d1(H.avg)} Silben, im ${G.short} eher bis ${G.hookMax}.`);
+      if (G.rep && H.rep < G.rep) sub.push(`Wenig Wiederholung: ${pc(H.rep)} der Wörter kehren im Refrain wieder.`);
+      if (G.title && H.hasTitle === false) sub.push('Der Titel kommt im Refrain nicht vor.');
+      if (H.times < 2) sub.push('Der Refrain steht nur einmal im Song.');
+      add(id, 'Hook', sub.length === 0 ? 'ok' : sub.length === 1 ? 'mid' : 'bad', `${H.n} Zeilen, Ø ${d1(H.avg)} Silben, ${H.times}× im Song`, {
+        why: 'Der Teil, den man nach einmal Hören mitsingt: kurz, wiederholt, mit Titel.', tip: sub.join(' ') || 'Stark. Letzte Probe: Kannst du ihn nach dem ersten Hören auswendig?', lines: ids(H.sec.lines),
+      });
+    } else if (id === 'contrast') {
+      if (!H || !verse.length) { add(id, 'Kontrast', 'na', 'Strophe und Refrain nötig', { why: 'Vergleicht Strophe und Refrain.' }); continue; }
+      const vs = avg(verse), r = H.avg / (vs || 1);
+      add(id, 'Kontrast', r <= 0.9 ? 'ok' : r <= 1.05 ? 'mid' : 'bad', `Refrain ${d1(H.avg)}, Strophe ${d1(vs)} Silben`, {
+        why: 'Ein Refrain mit weniger Silben als die Strophe wirkt größer: Platz für lange Töne, Wiederholung, Druck.', meter: { min: 0.3, max: 1.5, lo: 0.3, hi: 0.9, v: r },
+        tip: r > 0.9 ? 'Refrainzeilen kürzen oder die Strophen dichter erzählen.' : 'Der Refrain atmet mehr als die Strophe. Gut so.',
+      });
+    } else if (id === 'rhyme') {
+      if (G.rhyme === 'rap' || G.rhyme === 'trap') {
+        const rap = G.rhyme === 'rap', okD = rap ? LIMITS.rdRap : LIMITS.rdTrap, okM = rap ? LIMITS.multiRap : LIMITS.multiTrap;
+        const d = A.rd.d, m8 = (8 * A.rd.multi.length) / (all.length || 1);
+        add(id, 'Reimtechnik', d >= okD && m8 >= okM ? 'ok' : d >= okD * 0.75 || m8 >= okM / 2 ? 'mid' : 'bad', `Reimdichte ${d2(d)}, ${A.rd.multi.length} Mehrsilber`, {
+          why: 'Reimdichte: wie viele Vokale im Schnitt am Wortende auf etwas kurz davor reimen, auch über Wortgrenzen. Mehrsilber: mindestens zwei gleiche volle Vokale am Stück.',
+          meter: { min: 0, max: 1.4, lo: okD, hi: 1.4, v: d },
+          tip: d >= okD && m8 >= okM ? `Dicht gereimt. Stärkster Mehrsilber: „${A.rd.multi.slice().sort((a, b) => b.n - a.n)[0].w}“ auf „${A.rd.multi.slice().sort((a, b) => b.n - a.n)[0].to}“.` : `Für ${G.short} auf Top-Niveau brauchst du mehr Reime im Inneren der Zeilen und Mehrsilber (Ziel: etwa ${okM} pro 8 Zeilen). Nimm das letzte Wort einer Zeile und such Wortpaare mit denselben zwei Vokalen.`,
+          lines: [...new Set(A.rd.multi.map(m => m.i))],
+        });
+      } else {
+        if (!H) { add(id, 'Reim im Refrain', 'na', 'kein Refrain', { why: 'Prüft, ob der Refrain reimt.' }); continue; }
+        add(id, 'Reim im Refrain', H.rhy >= 0.5 ? 'ok' : H.rhy >= 0.25 ? 'mid' : 'bad', `${pc(H.rhy)} der Refrainzeilen reimen`, {
+          why: 'Ein Reim kündigt das nächste Wort an: Das macht Mitsingen leicht. In Strophen ist Reim Kür, im Refrain fast Pflicht.', meter: { min: 0, max: 1, lo: 0.5, hi: 1, v: H.rhy },
+          tip: H.rhy >= 0.5 ? 'Passt. Unreine Reime sind oft frischer als reine.' : 'Lass mindestens zwei Refrainzeilen reimen, gern unrein (Assonanz).', lines: ids(H.sec.lines.filter(l => l.kind === 'n')),
+        });
+      }
+    } else if (id === 'var') {
+      if (V.length < 4) { add(id, 'Flow-Wechsel', 'na', 'zu wenig Zeilen', { why: 'Vergleicht die Zeilenlängen in den Parts.' }); continue; }
+      const m = avg(V), cv = Math.sqrt(V.reduce((s, l) => s + (l.syl - m) ** 2, 0) / V.length) / (m || 1);
+      add(id, 'Flow-Wechsel', cv >= 0.12 && cv <= 0.45 ? 'ok' : cv >= 0.07 ? 'mid' : 'bad', `Zeilenlänge schwankt um ${pc(cv)}`, {
+        why: 'Gleich lange Zeilen ohne Wechsel klingen nach Schema F, und genau so klingen generierte Parts. Starke Parts wechseln Tempo und setzen Pausen.', meter: { min: 0, max: 0.6, lo: 0.12, hi: 0.45, v: cv },
+        tip: cv < 0.12 ? 'Bau Wechsel ein: eine Zeile doppelt so dicht, eine fast leer, eine Pause vor der Punchline.' : cv > 0.45 ? 'Sehr unruhig. Prüf, ob die Wechsel gewollt sind.' : 'Gute Abwechslung.',
+      });
+    } else if (id === 'vocab') {
+      const toks = verse.flatMap(l => l.words.map(x => norm(x.w))).filter(w => !FUNC[lang].has(w) && w.length > 1);
+      if (toks.length < 20) { add(id, 'Wortschatz', 'na', 'zu wenig Text', { why: 'Anteil verschiedener Inhaltswörter in den Parts.' }); continue; }
+      const r = new Set(toks).size / toks.length;
+      add(id, 'Wortschatz', r >= 0.75 ? 'ok' : r >= 0.6 ? 'mid' : 'bad', `${pc(r)} verschiedene Wörter`, { why: 'Ein großer, eigener Wortschatz in den Parts ist im Rap ein Qualitätsmerkmal.', meter: { min: 0.3, max: 1, lo: 0.75, hi: 1, v: r }, tip: r >= 0.75 ? 'Abwechslungsreich.' : 'Viele Wörter wiederholen sich. Such für Wiederholungen Synonyme aus deiner Welt, Slang, Namen.' });
+    } else if (id === 'sing') {
+      if (!H) { add(id, 'Sangbarkeit', 'na', 'kein Refrain', { why: 'Offene Vokale am Ende der Refrainzeilen.' }); continue; }
+      add(id, 'Sangbarkeit', H.open >= 0.5 ? 'ok' : H.open >= 0.25 ? 'mid' : 'bad', `${pc(H.open)} der Refrainzeilen enden offen`, {
+        why: 'Lange Töne am Zeilenende klingen auf offenen Vokalen (a, o, au, ei) frei und laut. Auf i, ü, u wird es eng.', meter: { min: 0, max: 1, lo: 0.5, hi: 1, v: H.open },
+        tip: H.open >= 0.5 ? 'Gut singbar.' : 'Tausch an den Zeilenenden im Refrain Wörter mit i, ü, u gegen Wörter mit a, o, au, ei.', lines: ids(H.sec.lines.filter(l => !(l.kl.end && l.kl.end.cls === 'o'))),
+      });
+    } else if (id === 'punch') {
+      const L = [...V, ...live.filter(s => s.type === 'Breakdown').flatMap(s => s.lines)], P = punchOf(L, lang);
+      if (P.n < 10) { add(id, 'Punch', 'na', 'zu wenig Text', { why: 'Harte Anlaute auf betonten Silben.' }); continue; }
+      add(id, 'Punch', P.plos >= LIMITS.plosOk ? 'ok' : P.plos >= LIMITS.plosMid ? 'mid' : 'bad', `${pc(P.plos)} harte Anlaute`, {
+        why: 'Plosive (p, t, k, b, d, g) am Anfang betonter Silben geben Screams und Shouts Druck. Kurze Wörter landen auf dem Schlag.', meter: { min: 0, max: 0.8, lo: LIMITS.plosOk, hi: 0.8, v: P.plos },
+        tip: P.plos >= LIMITS.plosOk ? `Hart genug. ${pc(P.mono)} der betonten Wörter sind einsilbig.` : lang === 'en' ? 'Weiche Wörter auf den Schlägen gegen harte tauschen: „fall“ → „break“, „lose“ → „bleed“, „soul“ → „gut“.' : 'Weiche Wörter auf den Schlägen gegen harte tauschen: „fallen“ → „brechen“, „Leere“ → „Dreck“, „Seele“ → „Kopf“.',
+      });
+    } else if (id === 'callout') {
+      const bd = live.filter(s => s.type === 'Breakdown').flatMap(s => s.lines);
+      const why = gid === 'hardcore' ? 'Der Moment, in dem der Raum mitschreit: Gang-Shout oder Breakdown-Ansage.' : 'Der Breakdown braucht eine kurze, zitierbare Zeile. Oft ist es das, was vom Song hängen bleibt.';
+      if (bd.length) { const a = avg(bd); add(id, 'Breakdown-Zeile', a <= 8 ? 'ok' : 'mid', `Breakdown, Ø ${d1(a)} Silben`, { why, tip: a <= 8 ? 'Kurz genug zum Zurückschreien.' : 'Für einen Breakdown lang. Eine Zeile mit höchstens 6 bis 8 Silben trifft härter.', lines: ids(bd) }); continue; }
+      const cand = all.filter(l => l.syl <= 7 && punchOf([l], lang).plos >= 0.5);
+      add(id, 'Breakdown-Zeile', cand.length ? 'mid' : 'bad', cand.length ? `kein Breakdown, ${cand.length} mögliche Zeile${cand.length > 1 ? 'n' : ''}` : 'kein Breakdown', {
+        why, tip: cand.length ? `„${cand[0].text}“ könnte die Callout-Zeile sein. Markier den Abschnitt als [Breakdown].` : 'Schreib eine Zeile mit höchstens 6 Silben, die ein Raum zurückschreien kann, und markier sie als [Breakdown].', lines: ids(cand),
+      });
+    } else if (id === 'image') {
+      const c = A.vibe.con, ab = A.vibe.abs;
+      add(id, 'Bildsprache', c >= 0.4 && ab <= 0.5 ? 'ok' : c >= 0.2 ? 'mid' : 'bad', `${pc(c)} der Zeilen mit konkretem Detail`, {
+        why: 'Songs, die hängen bleiben, haben Dinge, Orte, Zahlen und Namen. Abstrakte Wörter wie Liebe, Schmerz oder Freiheit erzählen nichts, was nur dir gehört.', meter: { min: 0, max: 1, lo: 0.4, hi: 1, v: c },
+        tip: c >= 0.4 && ab <= 0.5 ? 'Konkret genug.' : ab > 0.5 ? `${d1(ab)} abstrakte Wörter pro Zeile. Ersetz in jeder zweiten Zeile ein Abstraktum durch einen Gegenstand.` : 'Mehr Dinge, die man anfassen kann: ein Gegenstand pro Strophe, eine Uhrzeit, ein Ort.',
+        lines: ids(all.filter(l => !l.lx.f.con)).slice(0, 12),
+      });
+    } else if (id === 'show') {
+      const e8 = A.vibe.emo * 8;
+      add(id, 'Zeigen statt sagen', e8 <= 1 ? 'ok' : e8 <= 2 ? 'mid' : 'bad', `${d1(e8)} Gefühlswörter pro 8 Zeilen`, {
+        why: '„Traurig“, „einsam“, „leer“ sagen dem Hörer, was er fühlen soll. Starke Texte zeigen die Situation, das Gefühl entsteht beim Hören.', meter: { min: 0, max: 4, lo: 0, hi: 1, v: e8 },
+        tip: e8 <= 1 ? 'Du zeigst mehr, als du benennst.' : 'Nimm jedes Gefühlswort und frag: Was tust du in dem Moment, was liegt vor dir? Schreib das statt des Wortes.', lines: ids(all.filter(l => l.lx.f.emo)),
+      });
+    } else if (id === 'vibe') {
+      const v = A.vibe;
+      add(id, 'KI-Vibe', v.level === 'niedrig' ? 'ok' : v.level === 'mittel' ? 'mid' : 'bad', `${v.score} von 100, ${v.level}`, {
+        why: 'Floskeln, KI-Lieblingswörter, Klischee-Reime und Abstraktes, das handelt. Einzelne Treffer sind okay, die Häufung klingt generiert.', meter: { min: 0, max: 100, lo: 0, hi: 20, v: v.score },
+        tip: v.level === 'niedrig' ? 'Klingt nach dir, nicht nach Baukasten.' : 'Geh die Treffer unten durch. Jede Frage dort holt ein Detail heraus, das nur du kennst.', lines: [...new Set(v.hits.filter(h => h.i != null).map(h => h.i))],
+      });
+    } else if (id === 'clus') {
+      const lim = gid === 'rap' || gid === 'trap' ? 1 : 1.5, c8 = (8 * A.stats.clus) / all.length;
+      add(id, 'Stolperstellen', c8 <= lim ? 'ok' : c8 <= lim * 2 ? 'mid' : 'bad', `${A.stats.clus} Konsonantenhäufung${A.stats.clus === 1 ? '' : 'en'}`, {
+        why: 'Viele Konsonanten am Stück bremsen beim Singen und Rappen.', tip: c8 <= lim ? 'Läuft flüssig.' : 'Im Flow-Bereich unter „Klang“ sind die Stellen markiert. Ein Wort tauschen reicht oft.', lines: ids(all.filter(l => l.kl.clus.length)),
+      });
+    }
+  }
+  const rated = out.filter(c => c.st !== 'na');
+  return { G, crit: out, ok: rated.filter(c => c.st === 'ok').length, total: rated.length, hook: H };
+}
+
+/* ---------- Schreibhilfen ---------- */
+/** Reime aus dem eigenen Wortschatz (alle Songs + Notizen): reine Reime und Assonanzen. */
+export function ownRhymes(word, lang, corpus, max = 8) {
+  const k = rhymeKey(word, lang), out = { pure: [], near: [] }; if (!k) return out;
+  const vk = vowels(k, lang), w0 = norm(word), seen = new Set([w0]);
+  for (const m of String(corpus || '').matchAll(/[\p{L}'’]+/gu)) {
+    const raw = m[0].replace(/^['’]+|['’]+$/g, ''), w = norm(raw); if (w.length < 2 || seen.has(w) || FUNC[lang].has(w)) continue; seen.add(w);
+    const kk = rhymeKey(w, lang); if (!kk) continue;
+    if (kk === k) { if (!w.endsWith(w0) && !w0.endsWith(w)) out.pure.push(raw); } else if (vk && vowels(kk, lang) === vk) out.near.push(raw);
+  }
+  out.pure = out.pure.slice(0, max); out.near = out.near.slice(0, max); return out;
+}
+
+/** Ziel für die nächste Zeile nach Zeile prev (Zeilenindex in A.flat): Silben und Reimwort, aus Parallelabschnitt oder Reimschema. */
+export function nextTarget(A, prev) {
+  const l = A.flat[prev]; if (!l) return null; const S = A.secs.find(s => s.lines.includes(l)), n = S.lines.indexOf(l) + 1, ref = A.first[S.type];
+  if (ref && ref !== S && ref.lines[n]) {
+    const r = ref.lines[n], m = r.kind === 'e' ? ref.lines.findIndex(x => x !== r && x.letter === r.letter) : -1;
+    return { sec: S, n, syl: r.syl, word: m >= 0 && m < n && S.lines[m] ? S.lines[m].end : '', from: ref.name };
+  }
+  if (ref && ref !== S && n >= ref.lines.length) return { sec: S, n, syl: 0, word: '', from: ref.name, done: true };
+  const j = [n - 2, n - 1].filter(k => k >= 0 && S.lines[k].kind === 'n')[0]; // offener Reimpartner: bei zwei offenen der ältere (Kreuzreim)
+  return { sec: S, n, syl: Math.round(S.lines.reduce((s, x) => s + x.syl, 0) / S.lines.length), word: j != null ? S.lines[j].end : '', from: '' };
+}
+
+/* ---------- Gesamtanalyse ---------- */
 export function analyze(text, lang, bpm, meter, bars) {
   const secs = parse(text, lang), flat = [], warn = [], kwarn = [], kgood = [], first = {}, beats = (BPB[meter] || 4) * (+bars || 2);
   const bases = {};
@@ -188,8 +691,6 @@ export function analyze(text, lang, bpm, meter, bars) {
     if (sec.lines.length !== ref.lines.length) warn.push({ t: `${sec.name} hat ${sec.lines.length} Zeilen, ${ref.name} hat ${ref.lines.length}.` });
   });
   if (+bpm > 0) { let k = 0; flat.forEach(l => { const d = l.syl / beats; if (d > 3 && k < 3) { k++; warn.push({ i: l.i, t: `„${l.text.slice(0, 40)}“: ${l.syl} Silben auf ${beats} Schläge – bei ${bpm} BPM sehr dicht.` }); } }); }
-  const ends = new Set(flat.map(l => l.end.toLowerCase()));
-  (CLICHE[lang] || []).forEach(([a, b]) => { if (ends.has(a) && ends.has(b)) warn.push({ t: `Klischee-Reim „${a} / ${b}“ – bewusst eingesetzt? Ein unerwarteter Reim bleibt eher hängen.` }); });
   const cnt = {}; let total = 0; const uniq = new Set();
   secs.forEach(sec => sec.lines.forEach(l => l.words.forEach(x => { const w = norm(x.w); total++; uniq.add(w); if (sec.type !== 'Refrain' && w.length > 2 && !FUNC[lang].has(w)) cnt[w] = (cnt[w] || 0) + 1; })));
   Object.entries(cnt).filter(e => e[1] >= 4).sort((a, b) => b[1] - a[1]).slice(0, 2).forEach(([w, n]) => warn.push({ t: `„${w}“ kommt außerhalb des Refrains ${n}× vor – Absicht oder Platzhalter?` }));
@@ -222,8 +723,13 @@ export function analyze(text, lang, bpm, meter, bars) {
   const P = lang === 'de'
     ? { ich: /^(ich|mich|mir|mein\w*)$/, du: /^(du|dich|dir|dein\w*)$/, wir: /^(wir|uns|unser\w*)$/ }
     : { ich: /^(i|me|my|mine|i'm|im)$/, du: /^(you|your|yours|you're|youre)$/, wir: /^(we|us|our|ours)$/ };
+  // Sinn & KI-Vibe, Reimtechnik, Punch
+  flat.forEach(l => { l.lx = lexLine(l, lang); });
+  const vibe = vibeOf(secs, flat, lang);
+  const lyr = secs.filter(s => !s.repeat && s.lines.length && !INSTR.has(s.type)); let rs = 0, rn = 0; const multi = [];
+  lyr.forEach(s => { const r = rhymeDensity(s.lines, lang); rs += r.d * r.n; rn += r.n; multi.push(...r.multi); });
   return {
-    secs, flat, warn, kwarn, kgood, beats, first,
+    secs, flat, warn, kwarn, kgood, beats, first, vibe, rd: { d: rn ? rs / rn : 0, multi },
     stats: {
       lines: flat.length, avg: flat.length ? flat.reduce((s, l) => s + l.syl, 0) / flat.length : 0,
       rhyme: flat.length ? Math.round((100 * rhy) / flat.length) : 0, vocab: total ? Math.round((100 * uniq.size) / total) : 0, words: total,

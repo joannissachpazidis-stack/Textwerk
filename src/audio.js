@@ -159,7 +159,7 @@ export function labelSegments(segs) {
   });
 }
 
-export const LABELS = ['Intro', 'Strophe', 'Pre-Chorus', 'Refrain', 'Bridge', 'Solo', 'Outro', 'Teil'];
+export const LABELS = ['Intro', 'Strophe', 'Pre-Chorus', 'Refrain', 'Post-Chorus', 'Bridge', 'Breakdown', 'Solo', 'Outro', 'Teil'];
 const INSTR = new Set(['Intro', 'Outro', 'Solo']);
 
 /** Abschnittsnamen mit Nummern (Strophe 1, Strophe 2 …; Teil 1, Teil 2 …). */
